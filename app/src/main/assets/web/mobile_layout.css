@@ -1,0 +1,55 @@
+/*
+ * Origin-scoped responsive adjustments injected ONLY onto https://voice.google.com
+ * when the user enables Mobile layout mode.
+ */
+@media (max-width: 768px) {
+    html,
+    body {
+        max-width: 100vw !important;
+        overflow-x: hidden !important;
+        -webkit-text-size-adjust: 100%;
+    }
+
+    /* Ensure multi-pane containers shrink cleanly without horizontal clipping */
+    gv-app,
+    gv-side-panel,
+    gv-threads-view,
+    gv-thread-details,
+    gv-thread-details-pane-content,
+    gv-root,
+    gv-shell,
+    gv-thread-list-detail-view,
+    gv-nav,
+    [role="main"],
+    [role="region"] {
+        min-width: 0 !important;
+        max-width: 100vw !important;
+        box-sizing: border-box !important;
+    }
+
+    /* Hide idle call sidebar on Messages/Voicemail routes to reclaim phone width */
+    gv-call-sidebar[data-gvwv-idle-sidebar="true"] {
+        display: none !important;
+    }
+
+    /* Single-pane drill-down: collapse list pane while viewing a conversation/item */
+    html[data-gvwv-detail-open="true"] gv-thread-list[data-gvwv-collapsible-list="true"] {
+        display: none !important;
+    }
+
+    html[data-gvwv-detail-open="true"] gv-thread-list[data-gvwv-collapsible-list="true"] ~ * {
+        flex: 1 1 100% !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100vw !important;
+    }
+
+    /* Prevent text inputs inside the app content from overflowing horizontally */
+    gv-side-panel textarea,
+    gv-side-panel input[type="text"],
+    gv-side-panel input[type="tel"],
+    gv-side-panel input[type="search"] {
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+    }
+}

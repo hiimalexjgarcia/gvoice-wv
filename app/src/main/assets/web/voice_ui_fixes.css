@@ -1,0 +1,44 @@
+/*
+ * Origin-scoped UI fixes applied onto https://voice.google.com in both
+ * Mobile and Desktop layout modes.
+ *
+ * Prevents <mat-sidenav>'s cdkTrapFocus auto-focus on the first tabbable
+ * item ("Calls") and sticky touch hover from painting a grey state-layer
+ * pill on inactive side-nav items.
+ */
+gv-side-nav .mdc-list-item:not(.cdk-keyboard-focused):focus::before {
+    opacity: 0 !important;
+    background-color: transparent !important;
+}
+
+@media (hover: none), (pointer: coarse) {
+    gv-side-nav .mdc-list-item:hover::before {
+        opacity: 0 !important;
+        background-color: transparent !important;
+    }
+}
+
+gv-side-nav .mat-mdc-list-item:not(.cdk-keyboard-focused) > .mat-focus-indicator::before {
+    content: none !important;
+    opacity: 0 !important;
+}
+
+/* Force light/dark canvas surfaces in sync with the wrapper ThemeMode setting */
+html.gvDarkMode,
+html.gvDarkMode body {
+    background-color: #131314 !important;
+    color-scheme: dark !important;
+}
+
+html[data-gvwv-theme="light"]:not(.gvDarkMode),
+html[data-gvwv-theme="light"]:not(.gvDarkMode) body {
+    background-color: #ffffff !important;
+    color-scheme: light !important;
+}
+
+/* Hide OneGoogleBar 9-dot "Google apps" launcher in dedicated Google Voice wrapper */
+#gb #gbwa,
+#gbwa,
+#gb [data-ogsr-fb="true"] {
+    display: none !important;
+}
