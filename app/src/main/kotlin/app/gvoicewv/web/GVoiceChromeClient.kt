@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -12,8 +13,8 @@ import android.webkit.WebViewClient
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Handles progress updates, `onShowFileChooser` media/document uploads for Google Voice,
- * and `target="_blank"` / `window.open` popups through [OriginPolicy].
+ * Handles progress updates, `onShowFileChooser` media/document uploads, origin-gated
+ * WebRTC audio permission requests, and `target="_blank"` / `window.open` popups through [OriginPolicy].
  */
 class GVoiceChromeClient(
     private val updateState: ((WebEngineUiState) -> WebEngineUiState) -> Unit,
@@ -22,6 +23,8 @@ class GVoiceChromeClient(
     private val onDispatchSystemIntent: (String) -> Unit,
     private val computeCanGoBack: (WebView?) -> Boolean,
     private val onShowFileChooser: (ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean = { _, _ -> false },
+    private val onAudioPermissionRequest: (PermissionRequest) -> Unit = { it.deny() },
+    private val onAudioPermissionRequestCanceled: (PermissionRequest) -> Unit = {},
 ) : WebChromeClient() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -125,5 +128,24 @@ class GVoiceChromeClient(
             allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE,
         )
         return onShowFileChooser(callback, spec)
+    }
+
+    override fun onPermissionRequest(request: PermissionRequest?) {
+        val req = request ?: return
+        val allowed = WebPermissionPolicy.filterGrantableResources(
+            origin = req.origin?.toString(),
+            requestedResources = req.resources?.toList().orEmpty(),
+        )
+        if (allowed.isEmpty()) {
+            req.deny()
+            return
+        }
+        onAudioPermissionRequest(req)
+    }
+
+    override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+        if (request != null) {
+            onAudioPermissionRequestCanceled(request)
+        }
     }
 }

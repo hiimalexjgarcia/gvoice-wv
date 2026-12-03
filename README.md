@@ -9,9 +9,10 @@ GVoice WV keeps your Google Account session persistent in Android System WebView
 ## Features
 
 - **Persistent Google Sign-In:** Configured in [`SystemWebViewEngine`](app/src/main/kotlin/app/gvoicewv/web/GVoiceWebViewFactory.kt) with `CookieManager` persistence, `WebSettingsCompat.setWebAuthenticationSupport`, and Safe Browsing.
-- **Native Android Notifications:** Bridges Google Voice web notifications over an origin-locked `WebMessageListener` (`GVoiceNativeBridge`) in [`notification_polyfill.js`](app/src/main/assets/web/notification_polyfill.js) and [`NotificationHelper`](app/src/main/kotlin/app/gvoicewv/notification/NotificationHelper.kt) into three dedicated Android channels (**Messages**, **Voicemail**, **Calls**) with tap-to-open conversation routing.
-- **Optional Background Keep-Alive:** [`KeepAliveService`](app/src/main/kotlin/app/gvoicewv/notification/KeepAliveService.kt) runs a low-priority foreground service (`remoteMessaging` on Android 14+) with a **Turn off** notification action so active web sessions can stay connected for new incoming messages while minimized, backed by [`WebEngineHost`](app/src/main/kotlin/app/gvoicewv/web/WebEngineHost.kt).
-- **Mobile & Desktop Layout Modes:** Origin-scoped CSS/JS ([`mobile_layout.css`](app/src/main/assets/web/mobile_layout.css) + [`mobile_layout.js`](app/src/main/assets/web/mobile_layout.js)) provides responsive viewport sizing, hides the idle call sidebar off the Calls route, and collapses the thread list into single-pane drill-down when opening conversations—switchable anytime between **Mobile** and **Desktop**.
+- **Native Android Notifications:** Bridges Google Voice web notifications over an origin-locked `WebMessageListener` (`GVoiceNativeBridge`) in [`notification_polyfill.js`](app/src/main/assets/web/notification_polyfill.js) and [`NotificationHelper`](app/src/main/kotlin/app/gvoicewv/notification/NotificationHelper.kt) into four dedicated Android channels (**Messages**, **Voicemail**, **Calls**, and **Incoming calls**). Incoming call alerts ring and vibrate (`gv_incoming_call`), trigger a lock-screen wake/full-screen intent, expose **Answer** and **Decline** actions (via [`IncomingCallActionReceiver`](app/src/main/kotlin/app/gvoicewv/call/IncomingCallActionReceiver.kt)), and sync app background focus/blur state so Google Voice reliably fires incoming call notifications when minimized.
+- **WebRTC Calling, Audio Routing & Call Service:** [`WebPermissionPolicy`](app/src/main/kotlin/app/gvoicewv/web/WebPermissionPolicy.kt) and [`GVoiceChromeClient`](app/src/main/kotlin/app/gvoicewv/web/GVoiceChromeClient.kt) restrict `RESOURCE_AUDIO_CAPTURE` strictly to `https://voice.google.com` after runtime `RECORD_AUDIO` / `BLUETOOTH_CONNECT` grants, while syncing Android's `RECORD_AUDIO` state into `navigator.permissions` (`microphone`) and unlocking Google Voice's web calling/VoIP UI in WebView without UA spoofing. Coordinated by [`CallSessionCoordinator`](app/src/main/kotlin/app/gvoicewv/call/CallSessionCoordinator.kt), active calls detected by [`call_lifecycle_bridge.js`](app/src/main/assets/web/call_lifecycle_bridge.js) switch audio to `MODE_IN_COMMUNICATION` via [`CallAudioRouter`](app/src/main/kotlin/app/gvoicewv/call/CallAudioRouter.kt) (prioritizing Bluetooth/wired headset/earpiece over speakerphone with a proximity screen-off wake lock), display an in-app `ActiveCallAudioBar`, and run [`CallForegroundService`](app/src/main/kotlin/app/gvoicewv/call/CallForegroundService.kt) (`microphone|mediaPlayback`) with Speaker / End Call controls when minimized or locked.
+- **Optional Background Keep-Alive:** [`KeepAliveService`](app/src/main/kotlin/app/gvoicewv/notification/KeepAliveService.kt) runs a low-priority foreground service (`remoteMessaging` on Android 14+) with a **Turn off** notification action so active web sessions stay connected for incoming messages and calls while minimized, backed by [`WebEngineHost`](app/src/main/kotlin/app/gvoicewv/web/WebEngineHost.kt).
+- **Mobile & Desktop Layout Modes:** Origin-scoped CSS/JS ([`mobile_layout.css`](app/src/main/assets/web/mobile_layout.css) + [`mobile_layout.js`](app/src/main/assets/web/mobile_layout.js)) provides responsive viewport sizing, hides the idle call sidebar across mobile routes while promoting active and incoming call UI to a full-screen layout, and collapses the thread list into single-pane drill-down when opening conversations—switchable anytime between **Mobile** and **Desktop**.
 - **Live Theme Synchronization:** Switching **System**, **Light**, or **Dark** in the options sheet updates the Material 3 shell, WebView darkening (`ALGORITHMIC_DARKENING` / `FORCE_DARK`), Google Voice theme state (`prefers-color-scheme`, `localStorage`, `.gvDarkMode`), and OneGoogleBar dynamically without reloading the page.
 - **Google Voice UI Refinements:** [`voice_ui_fixes.css`](app/src/main/assets/web/voice_ui_fixes.css) and [`voice_ui_fixes.js`](app/src/main/assets/web/voice_ui_fixes.js) hide the OneGoogleBar 9-dot Google apps launcher in this dedicated app and prevent sticky grey focus/hover highlights on the **Calls** navigation drawer item.
 - **MMS Attachments & Voicemail Downloads:** [`GVoiceChromeClient`](app/src/main/kotlin/app/gvoicewv/web/GVoiceChromeClient.kt) and [`FileChooserResolver`](app/src/main/kotlin/app/gvoicewv/web/FileChooserResolver.kt) back `<input type="file">` pickers with Android Photo Picker and document content pickers without storage permissions, while [`MediaDownloadManager`](app/src/main/kotlin/app/gvoicewv/download/MediaDownloadManager.kt) + [`blob_download_helper.js`](app/src/main/assets/web/blob_download_helper.js) save authenticated `https:` downloads via `DownloadManager` and `blob:` / `data:` exports directly to `MediaStore.Downloads` with a Share sheet snackbar action.
@@ -24,11 +25,11 @@ GVoice WV keeps your Google Account session persistent in Android System WebView
 - **HTTPS-Only & Backup Exclusion:** [`network_security_config.xml`](app/src/main/res/xml/network_security_config.xml) disables cleartext traffic (`cleartextTrafficPermitted="false"`), and `android:allowBackup="false"` paired with [`data_extraction_rules.xml`](app/src/main/res/xml/data_extraction_rules.xml) excludes session cookies and local data from cloud backups and device transfers.
 - **Origin-Locked Bridges & No UA Spoofing:** All `DOCUMENT_START_SCRIPT` and `WebMessageListener` registrations are restricted to `https://voice.google.com`, and no custom or spoofed User-Agent header is sent.
 
-## Notifications Setup
+## Notifications & Calling Setup
 
-1. Grant notification permission when prompted, or open the draggable options button (`⋮`/sliders) and tap **Allow notifications**.
-2. Inside Google Voice, open **Settings → Web notifications** and enable notifications.
-3. *(Optional)* Keep **Background notifications** enabled in the GVoice WV options sheet and tap **Unrestricted battery recommended** if shown so Android does not pause background message delivery when minimized.
+1. Grant notification and microphone permissions when prompted (or use the draggable options button `⋮`/sliders and tap **Allow notifications**).
+2. Inside Google Voice, open **Settings → Web notifications** to enable notifications, and under **Settings → Calls → My devices** ensure **Web** is enabled for browser VoIP calling.
+3. *(Optional)* Keep **Background notifications** enabled in the GVoice WV options sheet and tap **Unrestricted battery recommended** if shown so Android does not pause incoming message and call delivery when minimized.
 
 ## Requirements & Building
 
@@ -57,13 +58,20 @@ app/
   src/main/
     assets/web/
       blob_download_helper.js    # Origin-scoped blob: download & chunked bridge helper
-      mobile_layout.css          # Mobile-optimized responsive rules & single-pane drill-down
-      mobile_layout.js           # Viewport meta, route tracking & idle sidebar helpers
-      notification_polyfill.js   # Origin-scoped Notification API & ClientFlags permission bridge
+      call_lifecycle_bridge.js   # Origin-scoped WebRTC/incoming-call lifecycle & action bridge
+      mobile_layout.css          # Responsive rules, single-pane drill-down & full-screen call overlay
+      mobile_layout.js           # Viewport meta, route tracking & idle/active call sidebar helpers
+      notification_polyfill.js   # Origin-scoped Notification, mic/focus sync & ClientFlags bridge
       voice_ui_fixes.css         # Sticky nav highlight suppression, canvas theme, 9-dot hide
       voice_ui_fixes.js          # Focus guard, live light/dark sync & OneGoogleBar helpers
     kotlin/app/gvoicewv/
       MainActivity.kt            # Single-activity Compose, Photo Picker & SplashScreen host
+      call/
+        CallAudioRouter.kt       # MODE_IN_COMMUNICATION audio routing & proximity wake lock
+        CallForegroundService.kt # Active-call microphone|mediaPlayback foreground service
+        CallModels.kt            # Call audio route policy & call lifecycle bridge parser
+        CallSessionCoordinator.kt # Process-scoped coordinator across service, audio & UI
+        IncomingCallActionReceiver.kt # Non-exported receiver for background Decline action
       data/AppPreferences.kt     # DataStore-backed LayoutMode, ThemeMode & notification prefs
       download/
         DownloadBridgeModels.kt  # Pure-Kotlin blob bridge parser & filename/MIME resolver
@@ -83,5 +91,6 @@ app/
         OriginPolicy.kt          # URL/scheme origin policy & history filtering
         WebEngine.kt             # WebEngineController interface & UI state model
         WebEngineHost.kt         # Process-scoped WebView host across configuration/keep-alive
-  src/test/kotlin/app/gvoicewv/  # JVM unit tests (routing, origin policy, theme, notifications)
+        WebPermissionPolicy.kt   # Origin-locked audio capture permission policy
+  src/test/kotlin/app/gvoicewv/  # JVM unit tests (routing, calls, permissions, notifications)
 ```

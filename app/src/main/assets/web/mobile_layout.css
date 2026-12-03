@@ -27,9 +27,31 @@
         box-sizing: border-box !important;
     }
 
-    /* Hide idle call sidebar on Messages/Voicemail routes to reclaim phone width */
+    /* Hide idle call sidebar on all mobile routes (dialpad opens via the mobile FAB) */
     gv-call-sidebar[data-gvwv-idle-sidebar="true"] {
         display: none !important;
+    }
+
+    /* Promote active/incoming call UI to a full-screen overlay on mobile screens */
+    gv-call-sidebar[data-gvwv-active-call="true"] {
+        position: fixed !important;
+        inset: 0 !important;
+        width: 100vw !important;
+        max-width: 100vw !important;
+        height: 100% !important;
+        padding: 0 !important;
+        z-index: 900 !important;
+        background-color: var(--mat-sys-surface, var(--gm3-sys-color-surface, #ffffff)) !important;
+    }
+
+    gv-call-sidebar[data-gvwv-active-call="true"] > .root {
+        width: 100% !important;
+        max-width: 100% !important;
+        height: 100% !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        padding-top: 60px !important;
+        box-sizing: border-box !important;
     }
 
     /* Single-pane drill-down: collapse list pane while viewing a conversation/item */

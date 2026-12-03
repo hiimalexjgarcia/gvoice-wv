@@ -1,20 +1,24 @@
 package app.gvoicewv.web
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ScriptHandler
@@ -22,6 +26,9 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import app.gvoicewv.call.CallBridgeAction
+import app.gvoicewv.call.CallBridgeParser
+import app.gvoicewv.call.CallSessionCoordinator
 import app.gvoicewv.data.LayoutMode
 import app.gvoicewv.data.ThemeMode
 import app.gvoicewv.download.DownloadBridgeParser
@@ -45,6 +52,7 @@ class SystemWebViewEngine(
     private val onRequestNotificationPermission: () -> Unit = {},
     private val onShowFileChooser: (ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean = { _, _ -> false },
     private val onDownloadEvent: (DownloadEvent) -> Unit = {},
+    private val onRequestAudioPermissions: () -> Unit = {},
 ) : WebEngineController {
 
     private val appContext: Context = context.applicationContext
@@ -67,6 +75,7 @@ class SystemWebViewEngine(
     }
     private val notificationPolyfillJsText: String by lazy { loadAssetText("web/notification_polyfill.js") }
     private val blobDownloadHelperJsText: String by lazy { loadAssetText("web/blob_download_helper.js") }
+    private val callLifecycleBridgeJsText: String by lazy { loadAssetText("web/call_lifecycle_bridge.js") }
     private val mobileCssText: String by lazy { loadAssetText("web/mobile_layout.css") }
     private val mobileJsText: String by lazy { loadAssetText("web/mobile_layout.js") }
     private val mobileInjectionScript: String by lazy {
@@ -79,11 +88,14 @@ class SystemWebViewEngine(
     private var voiceUiFixesScriptHandler: ScriptHandler? = null
     private var notificationPolyfillScriptHandler: ScriptHandler? = null
     private var blobDownloadScriptHandler: ScriptHandler? = null
+    private var callLifecycleScriptHandler: ScriptHandler? = null
     private var mobileCssScriptHandler: ScriptHandler? = null
     private val pendingPermissionRequests = mutableMapOf<String, JavaScriptReplyProxy>()
+    private val pendingWebAudioRequests = mutableListOf<PermissionRequest>()
     private var currentLayoutMode: LayoutMode? = null
     private var currentThemeMode: ThemeMode = ThemeMode.SYSTEM
     private var currentEffectiveDark: Boolean = isNightModeActive(context)
+    private var isAppForeground: Boolean = true
     private var isDestroyed = false
 
     val webView: WebView = createConfiguredWebView()
@@ -139,6 +151,8 @@ class SystemWebViewEngine(
                 onDispatchSystemIntent = ::dispatchSystemScheme,
                 computeCanGoBack = GVoiceWebViewClient.Companion::computeCanGoBack,
                 onShowFileChooser = onShowFileChooser,
+                onAudioPermissionRequest = ::handleWebAudioPermissionRequest,
+                onAudioPermissionRequestCanceled = ::handleWebAudioPermissionRequestCanceled,
             )
 
             setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
@@ -152,6 +166,11 @@ class SystemWebViewEngine(
             blobDownloadScriptHandler = WebViewCompat.addDocumentStartJavaScript(
                 view,
                 blobDownloadHelperJsText,
+                setOf(OriginPolicy.VOICE_ORIGIN),
+            )
+            callLifecycleScriptHandler = WebViewCompat.addDocumentStartJavaScript(
+                view,
+                callLifecycleBridgeJsText,
                 setOf(OriginPolicy.VOICE_ORIGIN),
             )
         }
@@ -169,6 +188,13 @@ class SystemWebViewEngine(
                 setOf(OriginPolicy.VOICE_ORIGIN),
             ) { _, message, sourceOrigin, isMainFrame, _ ->
                 onDownloadBridgePostMessage(message, sourceOrigin, isMainFrame)
+            }
+            WebViewCompat.addWebMessageListener(
+                view,
+                JS_CALL_BRIDGE_NAME,
+                setOf(OriginPolicy.VOICE_ORIGIN),
+            ) { _, message, sourceOrigin, isMainFrame, _ ->
+                onCallBridgePostMessage(message, sourceOrigin, isMainFrame)
             }
         }
 
@@ -272,6 +298,9 @@ class SystemWebViewEngine(
         if (isDestroyed) return
         isDestroyed = true
         pendingPermissionRequests.clear()
+        denyAndClearAudioPermissionRequests()
+        CallSessionCoordinator.onIncomingCallEnded(appContext)
+        CallSessionCoordinator.onCallEnded(appContext)
         mediaDownloadManager.close()
         removeMobileScriptHandler()
         removeScriptHandler(voiceUiFixesScriptHandler)
@@ -280,15 +309,84 @@ class SystemWebViewEngine(
         notificationPolyfillScriptHandler = null
         removeScriptHandler(blobDownloadScriptHandler)
         blobDownloadScriptHandler = null
+        removeScriptHandler(callLifecycleScriptHandler)
+        callLifecycleScriptHandler = null
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.removeWebMessageListener(webView, JS_BRIDGE_NAME)
             WebViewCompat.removeWebMessageListener(webView, JS_DOWNLOAD_BRIDGE_NAME)
+            WebViewCompat.removeWebMessageListener(webView, JS_CALL_BRIDGE_NAME)
         }
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.stopLoading()
         webView.setDownloadListener(null)
         webView.webChromeClient = null
         webView.destroy()
+    }
+
+    fun onAudioPermissionsResult(recordAudioGranted: Boolean) {
+        if (isDestroyed) {
+            denyAndClearAudioPermissionRequests()
+            return
+        }
+        val queued = pendingWebAudioRequests.toList()
+        pendingWebAudioRequests.clear()
+        for (request in queued) {
+            val allowed = WebPermissionPolicy.filterGrantableResources(
+                origin = request.origin?.toString(),
+                requestedResources = request.resources?.toList().orEmpty(),
+            )
+            if (recordAudioGranted && allowed.isNotEmpty()) {
+                runCatching { request.grant(allowed.toTypedArray()) }
+            } else {
+                runCatching { request.deny() }
+            }
+        }
+        syncMicrophonePermission()
+    }
+
+    fun requestEndActiveCall(onResult: (Boolean) -> Unit) {
+        evaluateVoiceBooleanJs("window.__gvoiceWvEndActiveCall?.();", onResult)
+    }
+
+    fun answerIncomingCall(onResult: (Boolean) -> Unit = {}) {
+        evaluateVoiceBooleanJs("window.__gvoiceWvAnswerIncomingCall?.();", onResult)
+    }
+
+    fun declineIncomingCall(onResult: (Boolean) -> Unit = {}) {
+        evaluateVoiceBooleanJs("window.__gvoiceWvDeclineIncomingCall?.();", onResult)
+    }
+
+    private fun evaluateVoiceBooleanJs(expression: String, onResult: (Boolean) -> Unit) {
+        if (isDestroyed) {
+            onResult(false)
+            return
+        }
+        val activeUrl = webView.url ?: _state.value.currentUrl
+        if (OriginPolicy.classify(activeUrl) != OriginPolicy.Destination.VOICE_APP) {
+            onResult(false)
+            return
+        }
+        webView.evaluateJavascript(expression) { result ->
+            onResult(result == "true")
+        }
+    }
+
+    /**
+     * Syncs native Activity foreground/background state into the embedded WebView so
+     * `document.hasFocus()` and window `focus`/`blur` events stay accurate for incoming
+     * call notifications.
+     */
+    fun setAppForeground(isForeground: Boolean) {
+        if (isDestroyed) return
+        isAppForeground = isForeground
+        registerOrUpdateNotificationPolyfillHandler(webView)
+        val activeUrl = webView.url ?: _state.value.currentUrl
+        if (OriginPolicy.classify(activeUrl) == OriginPolicy.Destination.VOICE_APP) {
+            webView.evaluateJavascript(
+                "window.__gvoiceWvSetAppForeground?.($isForeground);",
+                null,
+            )
+        }
     }
 
     fun syncNotificationPermission() {
@@ -306,6 +404,24 @@ class SystemWebViewEngine(
         if (OriginPolicy.classify(activeUrl) == OriginPolicy.Destination.VOICE_APP) {
             webView.evaluateJavascript(
                 "window.__gvoiceWvSetNotificationPermission?.(\"$permState\");",
+                null,
+            )
+        }
+    }
+
+    /**
+     * Pushes Android's `RECORD_AUDIO` grant state into both the document-start
+     * polyfill script and the live Google Voice page so `navigator.permissions.query`
+     * reflects `"granted"` once granted in the host app.
+     */
+    fun syncMicrophonePermission() {
+        if (isDestroyed) return
+        val micState = micPermissionJsState()
+        registerOrUpdateNotificationPolyfillHandler(webView)
+        val activeUrl = webView.url ?: _state.value.currentUrl
+        if (OriginPolicy.classify(activeUrl) == OriginPolicy.Destination.VOICE_APP) {
+            webView.evaluateJavascript(
+                "window.__gvoiceWvSetMicrophonePermission?.(\"$micState\");",
                 null,
             )
         }
@@ -364,6 +480,7 @@ class SystemWebViewEngine(
         if (isDestroyed) return
         targetView.evaluateJavascript(buildNotificationPolyfillScript(), null)
         targetView.evaluateJavascript(blobDownloadHelperJsText, null)
+        targetView.evaluateJavascript(callLifecycleBridgeJsText, null)
         targetView.evaluateJavascript(
             buildVoiceUiFixesScript(currentThemeMode, currentEffectiveDark),
             null,
@@ -383,9 +500,22 @@ class SystemWebViewEngine(
         )
     }
 
+    private fun micPermissionJsState(): String =
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            "granted"
+        } else {
+            "prompt"
+        }
+
     private fun buildNotificationPolyfillScript(): String {
         val permLiteral = "\"${NotificationHelper.jsPermissionState(appContext)}\""
-        return "window.__gvoiceWvNotifPerm = $permLiteral;\n$notificationPolyfillJsText"
+        val micPermLiteral = "\"${micPermissionJsState()}\""
+        return "window.__gvoiceWvNotifPerm = $permLiteral;\n" +
+            "window.__gvoiceWvMicPerm = $micPermLiteral;\n" +
+            "window.__gvoiceWvAppForeground = $isAppForeground;\n" +
+            notificationPolyfillJsText
     }
 
     private fun onBridgePostMessage(
@@ -406,6 +536,7 @@ class SystemWebViewEngine(
 
             is BridgeIncomingAction.CloseNotification -> {
                 NotificationHelper.cancelWebNotification(appContext, action.tag)
+                CallSessionCoordinator.onWebNotificationClosed(appContext, action.tag)
             }
 
             is BridgeIncomingAction.RequestPermission -> {
@@ -431,6 +562,67 @@ class SystemWebViewEngine(
         val payload = message.data ?: return
         val action = DownloadBridgeParser.parse(payload) ?: return
         mediaDownloadManager.handleBridgeAction(action)
+    }
+
+    private fun onCallBridgePostMessage(
+        message: WebMessageCompat,
+        sourceOrigin: Uri,
+        isMainFrame: Boolean,
+    ) {
+        if (isDestroyed || !isMainFrame) return
+        if (OriginPolicy.classify(sourceOrigin.toString()) != OriginPolicy.Destination.VOICE_APP) return
+        val payload = message.data ?: return
+        when (val action = CallBridgeParser.parse(payload)) {
+            CallBridgeAction.CallStarted -> CallSessionCoordinator.onCallStarted(appContext)
+            CallBridgeAction.CallEnded -> CallSessionCoordinator.onCallEnded(appContext)
+            is CallBridgeAction.IncomingCallStarted -> {
+                CallSessionCoordinator.onIncomingCallStarted(
+                    context = appContext,
+                    callerTitle = action.callerTitle,
+                    callerSubtitle = action.callerSubtitle,
+                )
+            }
+            CallBridgeAction.IncomingCallEnded -> CallSessionCoordinator.onIncomingCallEnded(appContext)
+            null -> Unit
+        }
+    }
+
+    private fun handleWebAudioPermissionRequest(request: PermissionRequest) {
+        if (isDestroyed) {
+            runCatching { request.deny() }
+            return
+        }
+        val allowed = WebPermissionPolicy.filterGrantableResources(
+            origin = request.origin?.toString(),
+            requestedResources = request.resources?.toList().orEmpty(),
+        )
+        if (allowed.isEmpty()) {
+            runCatching { request.deny() }
+            return
+        }
+        val hasMic = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            runCatching { request.grant(allowed.toTypedArray()) }
+        } else {
+            if (request !in pendingWebAudioRequests) {
+                pendingWebAudioRequests.add(request)
+            }
+            onRequestAudioPermissions()
+        }
+    }
+
+    private fun handleWebAudioPermissionRequestCanceled(request: PermissionRequest) {
+        pendingWebAudioRequests.remove(request)
+    }
+
+    private fun denyAndClearAudioPermissionRequests() {
+        for (request in pendingWebAudioRequests) {
+            runCatching { request.deny() }
+        }
+        pendingWebAudioRequests.clear()
     }
 
     private fun handleWebViewDownload(
@@ -600,6 +792,7 @@ class SystemWebViewEngine(
     companion object {
         private const val JS_BRIDGE_NAME = "GVoiceNativeBridge"
         private const val JS_DOWNLOAD_BRIDGE_NAME = "GVoiceDownloadBridge"
+        private const val JS_CALL_BRIDGE_NAME = "GVoiceCallBridge"
         private const val UI_FIXES_STYLE_ELEMENT_ID = "gvoice-wv-ui-fixes-css"
         private const val MOBILE_STYLE_ELEMENT_ID = "gvoice-wv-mobile-css"
         private const val DARK_WEBVIEW_BG_COLOR = 0xFF131314.toInt()

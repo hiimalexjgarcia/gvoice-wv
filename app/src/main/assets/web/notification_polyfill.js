@@ -1,13 +1,27 @@
 /*
  * Origin-scoped Notification and navigator.permissions polyfill bridged over
- * window.GVoiceNativeBridge, plus a Generator.prototype.next depth-scoped hook
- * on ClientFlags so Google Voice's async-generator permission check is not
- * blocked by "mobileclient" while synchronous mobile layout checks keep it.
+ * window.GVoiceNativeBridge, plus a context-scoped hook on ClientFlags so
+ * Google Voice's notifications (genDepth > 0), incoming-call notification
+ * bootstrap (!document.querySelector('gv-global-styles')), call sidebar mounting
+ * (computedDepth > 0), and WebRTC VoIP capability/registration (isRxjsVoipCheck())
+ * are not blocked by "mobileclient" while synchronous mobile UI layout checks
+ * (constructors and .configure calls) keep it.
  */
 (function () {
+  var NativeError = Error;
+  var nativeCaptureStackTrace =
+    typeof NativeError.captureStackTrace === 'function'
+      ? NativeError.captureStackTrace.bind(NativeError)
+      : null;
+
   function normalizePerm(raw) {
     if (raw === 'granted' || raw === 'denied') return raw;
     return 'default';
+  }
+
+  function normalizeMicPerm(raw) {
+    if (raw === 'granted' || raw === 'denied') return raw;
+    return 'prompt';
   }
 
   function toPermissionsApiState(perm) {
@@ -32,17 +46,32 @@
     ) {
       window.__gvoiceWvSetNotificationPermission(window.__gvoiceWvNotifPerm);
     }
+    if (
+      window.__gvoiceWvMicPerm &&
+      typeof window.__gvoiceWvSetMicrophonePermission === 'function'
+    ) {
+      window.__gvoiceWvSetMicrophonePermission(window.__gvoiceWvMicPerm);
+    }
+    if (
+      typeof window.__gvoiceWvAppForeground === 'boolean' &&
+      typeof window.__gvoiceWvSetAppForeground === 'function'
+    ) {
+      window.__gvoiceWvSetAppForeground(window.__gvoiceWvAppForeground);
+    }
     return;
   }
   window.__gvoiceWvNotifPolyfillInit = true;
 
   var currentPerm = normalizePerm(window.__gvoiceWvNotifPerm);
+  var currentMicPerm = normalizeMicPerm(window.__gvoiceWvMicPerm);
+  var nativeForeground = window.__gvoiceWvAppForeground !== false;
   var seq = 0;
   var reqSeq = 0;
   var activeMap = {};
   var activeOrder = [];
   var pendingRequests = {};
   var permStatusEntries = [];
+  var micPermStatusEntries = [];
 
   function postToBridge(payloadObj) {
     var bridge = window.GVoiceNativeBridge;
@@ -57,10 +86,9 @@
     }
   }
 
-  function dispatchPermStatusChange() {
-    var nextApiState = toPermissionsApiState(currentPerm);
-    for (var i = 0; i < permStatusEntries.length; i++) {
-      var entry = permStatusEntries[i];
+  function dispatchStatusEntries(entries, nextApiState) {
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
       if (entry.lastState !== nextApiState) {
         entry.lastState = nextApiState;
         entry.status.dispatchEvent(createSimpleEvent('change'));
@@ -91,9 +119,57 @@
     window.__gvoiceWvNotifPerm = normalized;
     if (normalized !== currentPerm) {
       currentPerm = normalized;
-      dispatchPermStatusChange();
+      dispatchStatusEntries(permStatusEntries, toPermissionsApiState(currentPerm));
     }
   };
+
+  window.__gvoiceWvSetMicrophonePermission = function (state) {
+    var normalized = normalizeMicPerm(state);
+    window.__gvoiceWvMicPerm = normalized;
+    if (normalized !== currentMicPerm) {
+      currentMicPerm = normalized;
+      dispatchStatusEntries(micPermStatusEntries, currentMicPerm);
+    }
+  };
+
+  window.__gvoiceWvSetAppForeground = function (isForeground) {
+    var next = !!isForeground;
+    window.__gvoiceWvAppForeground = next;
+    if (next !== nativeForeground) {
+      nativeForeground = next;
+      try {
+        window.dispatchEvent(createSimpleEvent(next ? 'focus' : 'blur'));
+      } catch (_) {}
+    }
+  };
+
+  try {
+    Object.defineProperty(document, 'hasFocus', {
+      value: function () {
+        return nativeForeground && !document.hidden;
+      },
+      writable: true,
+      configurable: true,
+    });
+  } catch (_) {
+    try {
+      document.hasFocus = function () {
+        return nativeForeground && !document.hidden;
+      };
+    } catch (__) {}
+  }
+
+  try {
+    document.addEventListener('visibilitychange', function () {
+      try {
+        if (document.hidden) {
+          window.dispatchEvent(createSimpleEvent('blur'));
+        } else if (nativeForeground) {
+          window.dispatchEvent(createSimpleEvent('focus'));
+        }
+      } catch (_) {}
+    });
+  } catch (_) {}
 
   window.__gvoiceWvResolvePermissionRequest = function (reqId, perm) {
     window.__gvoiceWvSetNotificationPermission(perm);
@@ -136,15 +212,15 @@
   }
   setupBridgeIncomingListener();
 
-  function createPermissionStatus() {
+  function createPermissionStatus(permName, getApiState, entries) {
     var listeners = [];
     var onchangeFn = null;
     var status = {
       get state() {
-        return toPermissionsApiState(currentPerm);
+        return getApiState();
       },
       get name() {
-        return 'notifications';
+        return permName;
       },
       get onchange() {
         return onchangeFn;
@@ -192,9 +268,9 @@
         return true;
       },
     };
-    permStatusEntries.push({
+    entries.push({
       status: status,
-      lastState: toPermissionsApiState(currentPerm),
+      lastState: getApiState(),
     });
     return status;
   }
@@ -203,7 +279,26 @@
     var origPermQuery = navigator.permissions.query.bind(navigator.permissions);
     navigator.permissions.query = function (descriptor) {
       if (descriptor && descriptor.name === 'notifications') {
-        return Promise.resolve(createPermissionStatus());
+        return Promise.resolve(
+          createPermissionStatus(
+            'notifications',
+            function () {
+              return toPermissionsApiState(currentPerm);
+            },
+            permStatusEntries
+          )
+        );
+      }
+      if (descriptor && descriptor.name === 'microphone') {
+        return Promise.resolve(
+          createPermissionStatus(
+            'microphone',
+            function () {
+              return currentMicPerm;
+            },
+            micPermStatusEntries
+          )
+        );
       }
       return origPermQuery(descriptor);
     };
@@ -418,6 +513,93 @@
     }
   } catch (_) {}
 
+  var computedDepth = 0;
+
+  try {
+    var origObjectCreate = Object.create;
+    if (typeof origObjectCreate === 'function') {
+      Object.create = function (proto, propertiesObject) {
+        if (
+          proto &&
+          typeof proto === 'object' &&
+          proto.kind === 'computed' &&
+          !proto.__gvwvComputedWrapped
+        ) {
+          try {
+            Object.defineProperty(proto, '__gvwvComputedWrapped', {
+              value: true,
+              enumerable: false,
+              configurable: true,
+              writable: true,
+            });
+            var protoKeys = Object.keys(proto);
+            for (var k = 0; k < protoKeys.length; k++) {
+              var propName = protoKeys[k];
+              var fn = proto[propName];
+              if (typeof fn === 'function' && fn.length === 1) {
+                (function (keyName, origFn) {
+                  proto[keyName] = function () {
+                    computedDepth++;
+                    try {
+                      return origFn.apply(this, arguments);
+                    } finally {
+                      computedDepth--;
+                    }
+                  };
+                })(propName, fn);
+              }
+            }
+            Object.create = origObjectCreate;
+          } catch (_) {
+            Object.create = origObjectCreate;
+          }
+        }
+        return origObjectCreate.apply(this, arguments);
+      };
+    }
+  } catch (_) {}
+
+  function isRxjsVoipCheck() {
+    var stack;
+    try {
+      if (nativeCaptureStackTrace) {
+        var holder = {};
+        nativeCaptureStackTrace(holder, isRxjsVoipCheck);
+        stack = holder.stack;
+      } else {
+        stack = new NativeError().stack;
+      }
+    } catch (_) {
+      return false;
+    }
+    if (typeof stack !== 'string') return false;
+    var lines = stack.split('\n');
+    var limit = Math.min(lines.length, 12);
+    var nextIdx = -1;
+    for (var i = 1; i < limit; i++) {
+      if (/\.next\s*\(/.test(lines[i])) {
+        nextIdx = i;
+        break;
+      }
+    }
+    if (nextIdx < 0) return false;
+    for (var j = 1; j < nextIdx; j++) {
+      if (/ZoneAwareError/.test(lines[j])) continue;
+      if (/\bnew\s+/.test(lines[j]) || /\.configure\s*\(/.test(lines[j])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function isBeforeAppRender() {
+    try {
+      return !document.querySelector('gv-global-styles');
+    } catch (_) {
+      return false;
+    }
+  }
+
   function patchClientFlagsArray(cf) {
     if (!Array.isArray(cf)) return;
     for (var i = 0; i < cf.length; i++) {
@@ -433,7 +615,10 @@
         });
         Object.defineProperty(arr, 'indexOf', {
           value: function (searchElement, fromIndex) {
-            if (searchElement === 'mobileclient' && genDepth > 0) {
+            if (
+              searchElement === 'mobileclient' &&
+              (genDepth > 0 || computedDepth > 0 || isBeforeAppRender() || isRxjsVoipCheck())
+            ) {
               return -1;
             }
             return Array.prototype.indexOf.call(this, searchElement, fromIndex);

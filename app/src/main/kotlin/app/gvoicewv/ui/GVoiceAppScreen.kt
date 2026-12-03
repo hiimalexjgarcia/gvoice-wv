@@ -30,8 +30,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Message
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Headset
+import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
@@ -44,6 +49,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -87,6 +93,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.gvoicewv.R
+import app.gvoicewv.call.CallAudioRoute
+import app.gvoicewv.call.CallUiState
 import app.gvoicewv.data.LayoutMode
 import app.gvoicewv.data.ThemeMode
 import app.gvoicewv.data.WrapperSettings
@@ -139,6 +147,10 @@ fun GVoiceAppScreen(
     onReload: () -> Unit,
     onOpenExternalBrowser: (String) -> Unit,
     onDismissAuthBanner: () -> Unit,
+    callUiState: CallUiState = CallUiState(),
+    onToggleCallSpeaker: () -> Unit = {},
+    onSelectCallRoute: (CallAudioRoute) -> Unit = {},
+    onEndActiveCall: () -> Unit = {},
     webContent: @Composable (Modifier) -> Unit,
 ) {
     var showOptionsSheet by rememberSaveable { mutableStateOf(false) }
@@ -173,12 +185,26 @@ fun GVoiceAppScreen(
                 )
             }
 
-            if (!isOnline && uiState.pageError == null) {
-                OfflineStatusPill(
+            if ((!isOnline || callUiState.isCallActive) && uiState.pageError == null) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 8.dp),
-                )
+                        .padding(top = 8.dp, start = 12.dp, end = 12.dp),
+                ) {
+                    if (!isOnline) {
+                        OfflineStatusPill()
+                    }
+                    if (callUiState.isCallActive) {
+                        ActiveCallAudioBar(
+                            callUiState = callUiState,
+                            onToggleSpeaker = onToggleCallSpeaker,
+                            onSelectRoute = onSelectCallRoute,
+                            onEndCall = onEndActiveCall,
+                        )
+                    }
+                }
             }
 
             uiState.authBlockedMessage?.let { message ->
@@ -266,6 +292,112 @@ fun GVoiceAppScreen(
                     onOpenExternalBrowser(uiState.currentUrl)
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun ActiveCallAudioBar(
+    callUiState: CallUiState,
+    onToggleSpeaker: () -> Unit,
+    onSelectRoute: (CallAudioRoute) -> Unit,
+    onEndCall: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val routeLabelRes = when (callUiState.activeRoute) {
+        CallAudioRoute.EARPIECE -> R.string.call_audio_route_earpiece
+        CallAudioRoute.SPEAKER -> R.string.call_audio_route_speaker
+        CallAudioRoute.BLUETOOTH -> R.string.call_audio_route_bluetooth
+        CallAudioRoute.WIRED_HEADSET -> R.string.call_audio_route_headset
+    }
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        tonalElevation = 6.dp,
+        modifier = modifier,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PhoneInTalk,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = stringResource(routeLabelRes),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            FilterChip(
+                selected = callUiState.activeRoute == CallAudioRoute.SPEAKER,
+                onClick = onToggleSpeaker,
+                label = { Text(stringResource(R.string.call_audio_route_speaker)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+            )
+
+            if (CallAudioRoute.BLUETOOTH in callUiState.availableRoutes) {
+                FilterChip(
+                    selected = callUiState.activeRoute == CallAudioRoute.BLUETOOTH,
+                    onClick = {
+                        val nextRoute = if (callUiState.activeRoute == CallAudioRoute.BLUETOOTH) {
+                            CallAudioRoute.EARPIECE
+                        } else {
+                            CallAudioRoute.BLUETOOTH
+                        }
+                        onSelectRoute(nextRoute)
+                    },
+                    label = { Text(stringResource(R.string.call_audio_route_bluetooth)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.BluetoothAudio,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
+            } else if (CallAudioRoute.WIRED_HEADSET in callUiState.availableRoutes) {
+                FilterChip(
+                    selected = callUiState.activeRoute == CallAudioRoute.WIRED_HEADSET,
+                    onClick = { onSelectRoute(CallAudioRoute.WIRED_HEADSET) },
+                    label = { Text(stringResource(R.string.call_audio_route_headset)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Headset,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
+            }
+
+            FilledTonalIconButton(
+                onClick = onEndCall,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CallEnd,
+                    contentDescription = stringResource(R.string.call_action_end),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }

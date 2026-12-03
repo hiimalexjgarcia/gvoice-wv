@@ -35,6 +35,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import app.gvoicewv.call.CallSessionCoordinator
 import app.gvoicewv.data.AppPreferences
 import app.gvoicewv.data.ThemeMode
 import app.gvoicewv.data.WrapperSettings
@@ -114,11 +115,37 @@ class MainActivity : ComponentActivity() {
             deliverFileChooserResult(uris.takeIf { it.isNotEmpty() }?.toTypedArray())
         }
 
+    private val audioPermissionsLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+            val recordAudioGranted = grants[Manifest.permission.RECORD_AUDIO] == true ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (::webEngine.isInitialized) {
+                webEngine.onAudioPermissionsResult(recordAudioGranted)
+            }
+            if (!recordAudioGranted) {
+                val showRationale = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+                snackbarEvents.tryEmit(
+                    UiNotice(
+                        message = getString(R.string.mic_permission_required),
+                        actionLabel = if (!showRationale) getString(R.string.open_settings_action) else null,
+                        onAction = if (!showRationale) ::openAppDetailsSettings else null,
+                    ),
+                )
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         splashScreen.setKeepOnScreenCondition { !prefsLoaded }
 
         super.onCreate(savedInstanceState)
+        if (intent?.action == NotificationHelper.ACTION_INCOMING_CALL_FULL_SCREEN ||
+            intent?.action == NotificationHelper.ACTION_ANSWER_INCOMING_CALL
+        ) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
         enableEdgeToEdge()
         NotificationHelper.ensureChannels(this)
 
@@ -132,13 +159,26 @@ class MainActivity : ComponentActivity() {
             onRequestNotificationPermission = { requestNotificationsPermission(fromUserButton = false) },
             onShowFileChooser = ::launchFileChooser,
             onDownloadEvent = ::handleDownloadEvent,
+            onRequestAudioPermissions = ::requestAudioPermissions,
         )
         webEngine.syncNotificationPermission()
+        webEngine.syncMicrophonePermission()
 
         lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_STOP) {
-                    webEngine.flushCookies()
+                when (event) {
+                    Lifecycle.Event.ON_START -> {
+                        CallSessionCoordinator.setAppForeground(true)
+                        webEngine.setAppForeground(true)
+                    }
+
+                    Lifecycle.Event.ON_STOP -> {
+                        CallSessionCoordinator.setAppForeground(false)
+                        webEngine.setAppForeground(false)
+                        webEngine.flushCookies()
+                    }
+
+                    else -> Unit
                 }
             },
         )
@@ -190,7 +230,14 @@ class MainActivity : ComponentActivity() {
             GVoiceTheme(darkTheme = effectiveDark) {
                 val uiState by webEngine.state.collectAsStateWithLifecycle()
                 val isOnline by connectivityMonitor.isOnline.collectAsStateWithLifecycle()
+                val callUiState by CallSessionCoordinator.state.collectAsStateWithLifecycle()
                 val snackbarHostState = remember { SnackbarHostState() }
+                val showOverLockScreen = callUiState.isCallActive || callUiState.incomingCall != null
+
+                LaunchedEffect(showOverLockScreen) {
+                    setShowWhenLocked(showOverLockScreen)
+                    setTurnScreenOn(showOverLockScreen)
+                }
 
                 LaunchedEffect(Unit) {
                     snackbarEvents.collect { notice ->
@@ -215,6 +262,7 @@ class MainActivity : ComponentActivity() {
                     settings = settings,
                     notificationsAllowed = notificationsAllowed,
                     ignoringBatteryOptimizations = ignoringBattery,
+                    callUiState = callUiState,
                     snackbarHostState = snackbarHostState,
                     onSelectLayoutMode = { mode ->
                         lifecycleScope.launch {
@@ -238,6 +286,9 @@ class MainActivity : ComponentActivity() {
                         requestNotificationsPermission(fromUserButton = true)
                     },
                     onOpenBatterySettings = ::openBatteryOptimizationSettings,
+                    onToggleCallSpeaker = { CallSessionCoordinator.toggleSpeaker(applicationContext) },
+                    onSelectCallRoute = { route -> CallSessionCoordinator.selectRoute(applicationContext, route) },
+                    onEndActiveCall = { CallSessionCoordinator.requestEndCall(applicationContext) },
                     onQuickNavigate = { url -> webEngine.loadUrl(url) },
                     onReload = { webEngine.reload() },
                     onOpenExternalBrowser = ::openExternalUrl,
@@ -277,7 +328,10 @@ class MainActivity : ComponentActivity() {
         if (::webEngine.isInitialized) {
             WebEngineHost.detach(
                 activity = this,
-                keepAliveInBackground = isChangingConfigurations || settingsState.value.backgroundNotifications,
+                keepAliveInBackground = isChangingConfigurations ||
+                    settingsState.value.backgroundNotifications ||
+                    CallSessionCoordinator.state.value.isCallActive ||
+                    CallSessionCoordinator.state.value.incomingCall != null,
             )
         }
         super.onDestroy()
@@ -298,13 +352,31 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleInboundIntent(incoming: Intent?) {
-        if (incoming?.action == NotificationHelper.ACTION_OPEN_NOTIFICATION) {
-            val notifKey = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_KEY)
-            val tag = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_TAG)
-            val categoryName = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_CATEGORY)
-            NotificationHelper.cancelWebNotification(this, tag)
-            webEngine.handleNotificationOpen(notifKey, categoryName)
-            return
+        when (incoming?.action) {
+            NotificationHelper.ACTION_OPEN_NOTIFICATION -> {
+                val notifKey = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_KEY)
+                val tag = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_TAG)
+                val categoryName = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_CATEGORY)
+                NotificationHelper.cancelWebNotification(this, tag)
+                webEngine.handleNotificationOpen(notifKey, categoryName)
+                return
+            }
+
+            NotificationHelper.ACTION_INCOMING_CALL_FULL_SCREEN -> {
+                if (webEngine.webView.url.isNullOrBlank()) {
+                    webEngine.loadUrl(OriginPolicy.VOICE_HOME_URL)
+                }
+                return
+            }
+
+            NotificationHelper.ACTION_ANSWER_INCOMING_CALL -> {
+                CallSessionCoordinator.dismissIncomingCallNotification(this)
+                if (webEngine.webView.url.isNullOrBlank()) {
+                    webEngine.loadUrl(OriginPolicy.VOICE_HOME_URL)
+                }
+                webEngine.answerIncomingCall()
+                return
+            }
         }
 
         val sharedText = incoming?.getStringExtra(Intent.EXTRA_TEXT)
@@ -333,7 +405,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun isExplicitInboundAction(incoming: Intent?): Boolean {
-        if (incoming?.action == NotificationHelper.ACTION_OPEN_NOTIFICATION) return true
+        val action = incoming?.action
+        if (action == NotificationHelper.ACTION_OPEN_NOTIFICATION ||
+            action == NotificationHelper.ACTION_INCOMING_CALL_FULL_SCREEN ||
+            action == NotificationHelper.ACTION_ANSWER_INCOMING_CALL
+        ) {
+            return true
+        }
         val sharedText = incoming?.getStringExtra(Intent.EXTRA_TEXT)
             ?: incoming?.getStringExtra("sms_body")
         return IntentRouter.route(incoming?.action, incoming?.dataString, sharedText) !is InboundRoute.Default
@@ -345,6 +423,7 @@ class MainActivity : ComponentActivity() {
         ignoringBatteryState.value = isIgnoringBatteryOptimizations()
         if (::webEngine.isInitialized) {
             webEngine.syncNotificationPermission()
+            webEngine.syncMicrophonePermission()
         }
         if (prefsLoaded) {
             KeepAliveService.sync(
@@ -368,6 +447,26 @@ class MainActivity : ComponentActivity() {
             openAppNotificationSettings()
         } else {
             refreshNotificationAndBatteryStates()
+        }
+    }
+
+    private fun requestAudioPermissions() {
+        val toRequest = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            toRequest.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            toRequest.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (toRequest.isEmpty()) {
+            webEngine.onAudioPermissionsResult(true)
+        } else {
+            audioPermissionsLauncher.launch(toRequest.toTypedArray())
         }
     }
 

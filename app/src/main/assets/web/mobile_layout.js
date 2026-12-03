@@ -54,10 +54,13 @@
     for (var j = 0; j < sidebars.length; j++) {
       var sidebar = sidebars[j];
       delete sidebar.dataset.gvwvIdleSidebar;
-      var activeCall = !!sidebar.querySelector(
-        '[aria-label*="Hang up" i], [aria-label*="End call" i], gv-in-call, gv-in-call-button-panel'
+      delete sidebar.dataset.gvwvActiveCall;
+      var hasActiveCallUi = !!sidebar.querySelector(
+        'gv-incoming-call, gv-in-call-button-panel, gv-in-call-remote-party, gv-in-call-status, gv-redial-panel, button[gv-test-id="in-call-end-call"], button[gv-test-id="in-call-pickup-call"], [aria-label*="Hang up" i], [aria-label*="End call" i], [aria-label*="Leave call" i], [aria-label*="Answer call" i], [aria-label*="Decline" i]'
       );
-      if (routeName !== 'calls' && !activeCall) {
+      if (hasActiveCallUi) {
+        sidebar.dataset.gvwvActiveCall = 'true';
+      } else {
         sidebar.dataset.gvwvIdleSidebar = 'true';
       }
     }
@@ -131,6 +134,10 @@
     var sidebars = document.querySelectorAll('[data-gvwv-idle-sidebar]');
     for (var j = 0; j < sidebars.length; j++) {
       delete sidebars[j].dataset.gvwvIdleSidebar;
+    }
+    var activeSidebars = document.querySelectorAll('[data-gvwv-active-call]');
+    for (var k = 0; k < activeSidebars.length; k++) {
+      delete activeSidebars[k].dataset.gvwvActiveCall;
     }
   };
 
