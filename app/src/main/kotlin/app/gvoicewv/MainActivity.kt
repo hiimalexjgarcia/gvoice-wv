@@ -7,17 +7,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.webkit.ValueCallback
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +38,8 @@ import androidx.lifecycle.lifecycleScope
 import app.gvoicewv.data.AppPreferences
 import app.gvoicewv.data.ThemeMode
 import app.gvoicewv.data.WrapperSettings
+import app.gvoicewv.download.DownloadEvent
+import app.gvoicewv.download.DownloadFailureReason
 import app.gvoicewv.intent.InboundRoute
 import app.gvoicewv.intent.IntentRouter
 import app.gvoicewv.network.ConnectivityMonitor
@@ -41,8 +47,10 @@ import app.gvoicewv.notification.KeepAliveService
 import app.gvoicewv.notification.NotificationHelper
 import app.gvoicewv.ui.GVoiceAppScreen
 import app.gvoicewv.ui.GVoiceTheme
+import app.gvoicewv.web.FileChooserSpec
 import app.gvoicewv.web.OriginPolicy
 import app.gvoicewv.web.SystemWebViewEngine
+import app.gvoicewv.web.VisualMediaFilter
 import app.gvoicewv.web.WebEngineHost
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -53,6 +61,12 @@ import kotlinx.coroutines.launch
  */
 class MainActivity : ComponentActivity() {
 
+    private data class UiNotice(
+        val message: String,
+        val actionLabel: String? = null,
+        val onAction: (() -> Unit)? = null,
+    )
+
     private lateinit var appPreferences: AppPreferences
     private lateinit var webEngine: SystemWebViewEngine
     private lateinit var connectivityMonitor: ConnectivityMonitor
@@ -61,10 +75,11 @@ class MainActivity : ComponentActivity() {
     private val systemNightState = mutableStateOf(false)
     private val notificationsAllowedState = mutableStateOf(false)
     private val ignoringBatteryState = mutableStateOf(true)
-    private val snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val snackbarEvents = MutableSharedFlow<UiNotice>(extraBufferCapacity = 8)
     private var prefsLoaded = false
     private var initialLoadStarted = false
     private var openSettingsIfNotifDenied = false
+    private var pendingFilePathCallback: ValueCallback<Array<Uri>>? = null
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -77,6 +92,26 @@ class MainActivity : ComponentActivity() {
             if (shouldOpenSettings) {
                 openAppNotificationSettings()
             }
+        }
+
+    private val pickSingleVisualMediaLauncher =
+        registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            deliverFileChooserResult(if (uri != null) arrayOf(uri) else null)
+        }
+
+    private val pickMultipleVisualMediaLauncher =
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+            deliverFileChooserResult(uris.takeIf { it.isNotEmpty() }?.toTypedArray())
+        }
+
+    private val getSingleContentLauncher =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            deliverFileChooserResult(if (uri != null) arrayOf(uri) else null)
+        }
+
+    private val getMultipleContentsLauncher =
+        registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+            deliverFileChooserResult(uris.takeIf { it.isNotEmpty() }?.toTypedArray())
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,9 +127,12 @@ class MainActivity : ComponentActivity() {
         systemNightState.value = SystemWebViewEngine.isNightModeActive(this)
         notificationsAllowedState.value = NotificationHelper.canPostNotifications(this)
         ignoringBatteryState.value = isIgnoringBatteryOptimizations()
-        webEngine = WebEngineHost.attach(this) {
-            requestNotificationsPermission(fromUserButton = false)
-        }
+        webEngine = WebEngineHost.attach(
+            activity = this,
+            onRequestNotificationPermission = { requestNotificationsPermission(fromUserButton = false) },
+            onShowFileChooser = ::launchFileChooser,
+            onDownloadEvent = ::handleDownloadEvent,
+        )
         webEngine.syncNotificationPermission()
 
         lifecycle.addObserver(
@@ -155,8 +193,15 @@ class MainActivity : ComponentActivity() {
                 val snackbarHostState = remember { SnackbarHostState() }
 
                 LaunchedEffect(Unit) {
-                    snackbarEvents.collect { message ->
-                        snackbarHostState.showSnackbar(message)
+                    snackbarEvents.collect { notice ->
+                        val result = snackbarHostState.showSnackbar(
+                            message = notice.message,
+                            actionLabel = notice.actionLabel,
+                            withDismissAction = notice.actionLabel != null,
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            notice.onAction?.invoke()
+                        }
                     }
                 }
 
@@ -224,6 +269,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        pendingFilePathCallback?.onReceiveValue(null)
+        pendingFilePathCallback = null
         if (::connectivityMonitor.isInitialized) {
             connectivityMonitor.unregister()
         }
@@ -276,7 +323,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         getString(R.string.clipboard_prefill_message)
                     }
-                    snackbarEvents.tryEmit(notice)
+                    snackbarEvents.tryEmit(UiNotice(notice))
                 }
             }
             InboundRoute.Default -> {
@@ -355,6 +402,94 @@ class MainActivity : ComponentActivity() {
     private fun isIgnoringBatteryOptimizations(): Boolean {
         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
         return powerManager.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun launchFileChooser(
+        callback: ValueCallback<Array<Uri>>,
+        spec: FileChooserSpec,
+    ): Boolean {
+        pendingFilePathCallback?.onReceiveValue(null)
+        pendingFilePathCallback = callback
+
+        val launched = runCatching {
+            when (spec) {
+                is FileChooserSpec.VisualMedia -> {
+                    val mediaType = when (spec.filter) {
+                        VisualMediaFilter.IMAGE_ONLY -> ActivityResultContracts.PickVisualMedia.ImageOnly
+                        VisualMediaFilter.VIDEO_ONLY -> ActivityResultContracts.PickVisualMedia.VideoOnly
+                        VisualMediaFilter.IMAGE_AND_VIDEO -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                    }
+                    val request = PickVisualMediaRequest(mediaType)
+                    if (spec.allowMultiple) {
+                        pickMultipleVisualMediaLauncher.launch(request)
+                    } else {
+                        pickSingleVisualMediaLauncher.launch(request)
+                    }
+                }
+
+                is FileChooserSpec.GenericContent -> {
+                    if (spec.allowMultiple) {
+                        getMultipleContentsLauncher.launch(spec.mimeType)
+                    } else {
+                        getSingleContentLauncher.launch(spec.mimeType)
+                    }
+                }
+            }
+        }.isSuccess
+
+        if (!launched) {
+            pendingFilePathCallback = null
+            snackbarEvents.tryEmit(UiNotice(getString(R.string.file_picker_unavailable)))
+        }
+        return launched
+    }
+
+    private fun deliverFileChooserResult(uris: Array<Uri>?) {
+        val callback = pendingFilePathCallback ?: return
+        pendingFilePathCallback = null
+        callback.onReceiveValue(uris)
+    }
+
+    private fun handleDownloadEvent(event: DownloadEvent) {
+        when (event) {
+            is DownloadEvent.Started -> {
+                snackbarEvents.tryEmit(
+                    UiNotice(getString(R.string.download_started, event.fileName)),
+                )
+            }
+
+            is DownloadEvent.Saved -> {
+                val uri = event.contentUri
+                val mime = event.mimeType
+                snackbarEvents.tryEmit(
+                    UiNotice(
+                        message = getString(R.string.download_saved, event.fileName),
+                        actionLabel = getString(R.string.share_action),
+                        onAction = { shareDownloadedFile(uri, mime) },
+                    ),
+                )
+            }
+
+            is DownloadEvent.Failed -> {
+                val msgRes = if (event.reason == DownloadFailureReason.TOO_LARGE) {
+                    R.string.download_too_large
+                } else {
+                    R.string.download_failed
+                }
+                snackbarEvents.tryEmit(UiNotice(getString(msgRes)))
+            }
+        }
+    }
+
+    private fun shareDownloadedFile(contentUri: Uri, mimeType: String) {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType.ifBlank { "*/*" }
+            putExtra(Intent.EXTRA_STREAM, contentUri)
+            clipData = ClipData.newRawUri("", contentUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(shareIntent, getString(R.string.share_chooser_title))
+        runCatching { startActivity(chooser) }
     }
 
     private fun copyToClipboard(text: String) {

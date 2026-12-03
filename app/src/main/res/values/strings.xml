@@ -43,4 +43,11 @@
     <string name="allow_notifications_button">Allow notifications</string>
     <string name="battery_unrestricted_title">Unrestricted battery recommended</string>
     <string name="battery_unrestricted_subtitle">Tap to prevent Android from pausing background messages</string>
+    <string name="download_started">Downloading %1$s…</string>
+    <string name="download_saved">Saved %1$s to Downloads</string>
+    <string name="download_failed">Unable to download file</string>
+    <string name="download_too_large">File exceeds 25 MB download limit</string>
+    <string name="share_action">Share</string>
+    <string name="share_chooser_title">Share downloaded file</string>
+    <string name="file_picker_unavailable">Unable to open file picker</string>
 </resources>

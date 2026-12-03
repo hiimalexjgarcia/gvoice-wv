@@ -210,6 +210,19 @@ object OriginPolicy {
             host == "accounts.youtube.com" ||
             host == "ogs.youtube.com"
 
+    /**
+     * Returns true only for HTTPS URLs hosted on protected Google domains where attaching
+     * WebView session cookies to an authenticated download request is appropriate.
+     */
+    fun shouldAttachGoogleCookies(rawUrl: String?): Boolean {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        val uri = parseHttpUri(trimmed) ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return false
+        return isProtectedGoogleDomain(host)
+    }
+
     private fun extractScheme(rawUrl: String): String? {
         val colonIdx = rawUrl.indexOf(':')
         if (colonIdx <= 0) return null

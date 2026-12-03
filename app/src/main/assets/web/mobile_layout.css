@@ -44,8 +44,10 @@
         max-width: 100vw !important;
     }
 
-    /* Prevent text inputs inside the app content from overflowing horizontally */
-    gv-side-panel textarea,
+    /* Prevent plain text inputs inside the app content from overflowing horizontally.
+     * Preserve content-box on Angular CDK autosize / Google Voice composer textareas so
+     * cdkTextareaAutosize height does not clip text behind padding-block-start. */
+    gv-side-panel textarea:not(.cdk-textarea-autosize):not(.message-input),
     gv-side-panel input[type="text"],
     gv-side-panel input[type="tel"],
     gv-side-panel input[type="search"] {

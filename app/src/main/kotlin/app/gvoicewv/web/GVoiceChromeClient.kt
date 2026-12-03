@@ -1,8 +1,10 @@
 package app.gvoicewv.web
 
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -10,8 +12,8 @@ import android.webkit.WebViewClient
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Handles progress updates and intercepts `target="_blank"` / `window.open` popups
- * through [OriginPolicy] without allowing multi-window WebView leaks.
+ * Handles progress updates, `onShowFileChooser` media/document uploads for Google Voice,
+ * and `target="_blank"` / `window.open` popups through [OriginPolicy].
  */
 class GVoiceChromeClient(
     private val updateState: ((WebEngineUiState) -> WebEngineUiState) -> Unit,
@@ -19,6 +21,7 @@ class GVoiceChromeClient(
     private val onOpenExternalBrowser: (String) -> Unit,
     private val onDispatchSystemIntent: (String) -> Unit,
     private val computeCanGoBack: (WebView?) -> Boolean,
+    private val onShowFileChooser: (ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean = { _, _ -> false },
 ) : WebChromeClient() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -106,5 +109,21 @@ class GVoiceChromeClient(
         transport.webView = popupWebView
         resultMsg.sendToTarget()
         return true
+    }
+
+    override fun onShowFileChooser(
+        webView: WebView?,
+        filePathCallback: ValueCallback<Array<Uri>>?,
+        fileChooserParams: FileChooserParams?,
+    ): Boolean {
+        val callback = filePathCallback ?: return false
+        if (OriginPolicy.classify(webView?.url) != OriginPolicy.Destination.VOICE_APP) {
+            return false
+        }
+        val spec = FileChooserResolver.resolve(
+            acceptTypes = fileChooserParams?.acceptTypes?.toList().orEmpty(),
+            allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE,
+        )
+        return onShowFileChooser(callback, spec)
     }
 }

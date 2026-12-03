@@ -14,6 +14,7 @@ GVoice WV keeps your Google Account session persistent in Android System WebView
 - **Mobile & Desktop Layout Modes:** Origin-scoped CSS/JS ([`mobile_layout.css`](app/src/main/assets/web/mobile_layout.css) + [`mobile_layout.js`](app/src/main/assets/web/mobile_layout.js)) provides responsive viewport sizing, hides the idle call sidebar off the Calls route, and collapses the thread list into single-pane drill-down when opening conversations—switchable anytime between **Mobile** and **Desktop**.
 - **Live Theme Synchronization:** Switching **System**, **Light**, or **Dark** in the options sheet updates the Material 3 shell, WebView darkening (`ALGORITHMIC_DARKENING` / `FORCE_DARK`), Google Voice theme state (`prefers-color-scheme`, `localStorage`, `.gvDarkMode`), and OneGoogleBar dynamically without reloading the page.
 - **Google Voice UI Refinements:** [`voice_ui_fixes.css`](app/src/main/assets/web/voice_ui_fixes.css) and [`voice_ui_fixes.js`](app/src/main/assets/web/voice_ui_fixes.js) hide the OneGoogleBar 9-dot Google apps launcher in this dedicated app and prevent sticky grey focus/hover highlights on the **Calls** navigation drawer item.
+- **MMS Attachments & Voicemail Downloads:** [`GVoiceChromeClient`](app/src/main/kotlin/app/gvoicewv/web/GVoiceChromeClient.kt) and [`FileChooserResolver`](app/src/main/kotlin/app/gvoicewv/web/FileChooserResolver.kt) back `<input type="file">` pickers with Android Photo Picker and document content pickers without storage permissions, while [`MediaDownloadManager`](app/src/main/kotlin/app/gvoicewv/download/MediaDownloadManager.kt) + [`blob_download_helper.js`](app/src/main/assets/web/blob_download_helper.js) save authenticated `https:` downloads via `DownloadManager` and `blob:` / `data:` exports directly to `MediaStore.Downloads` with a Share sheet snackbar action.
 - **Android System Integration:** Handles `tel:`, `sms:` / `smsto:`, and `text/plain` Share intents via [`IntentRouter`](app/src/main/kotlin/app/gvoicewv/intent/IntentRouter.kt), opens outbound third-party links in Chrome Custom Tabs, monitors connectivity via [`ConnectivityMonitor`](app/src/main/kotlin/app/gvoicewv/network/ConnectivityMonitor.kt) for offline status and auto-retry, and offers a draggable, IME-aware options trigger with Quick Jump chips (**Calls**, **Messages**, **Voicemail**, **Voice Settings**).
 
 ## Security & Origin Isolation
@@ -55,14 +56,18 @@ app/build/outputs/apk/debug/app-debug.apk
 app/
   src/main/
     assets/web/
+      blob_download_helper.js    # Origin-scoped blob: download & chunked bridge helper
       mobile_layout.css          # Mobile-optimized responsive rules & single-pane drill-down
       mobile_layout.js           # Viewport meta, route tracking & idle sidebar helpers
       notification_polyfill.js   # Origin-scoped Notification API & ClientFlags permission bridge
       voice_ui_fixes.css         # Sticky nav highlight suppression, canvas theme, 9-dot hide
       voice_ui_fixes.js          # Focus guard, live light/dark sync & OneGoogleBar helpers
     kotlin/app/gvoicewv/
-      MainActivity.kt            # Single-activity Compose & SplashScreen host
+      MainActivity.kt            # Single-activity Compose, Photo Picker & SplashScreen host
       data/AppPreferences.kt     # DataStore-backed LayoutMode, ThemeMode & notification prefs
+      download/
+        DownloadBridgeModels.kt  # Pure-Kotlin blob bridge parser & filename/MIME resolver
+        MediaDownloadManager.kt  # DownloadManager & MediaStore.Downloads writer
       intent/IntentRouter.kt     # tel:, sms:/smsto:, and ACTION_SEND intent mapping
       network/ConnectivityMonitor.kt  # Default network callback for offline & auto-retry
       notification/
@@ -71,7 +76,8 @@ app/
         NotificationHelper.kt    # Notification channels, permission checks & posting
       ui/GVoiceAppScreen.kt      # Material 3 shell, draggable trigger, options sheet & errors
       web/
-        GVoiceChromeClient.kt    # Progress & multi-window popup isolation
+        FileChooserResolver.kt   # Accept-type mapper for Photo Picker vs document chooser
+        GVoiceChromeClient.kt    # Progress, file chooser & multi-window popup isolation
         GVoiceWebViewClient.kt   # Navigation enforcement, back-stack tracking & error handling
         GVoiceWebViewFactory.kt  # SystemWebViewEngine & AndroidX WebKit bridge wiring
         OriginPolicy.kt          # URL/scheme origin policy & history filtering

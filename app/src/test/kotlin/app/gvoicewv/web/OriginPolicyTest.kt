@@ -169,4 +169,19 @@ class OriginPolicyTest {
         assertTrue(OriginPolicy.hasMeaningfulBackHistory(threadDrillDownStack, currentIndex = 2))
         assertFalse(OriginPolicy.hasMeaningfulBackHistory(threadDrillDownStack, currentIndex = 1))
     }
+
+    @Test
+    fun `shouldAttachGoogleCookies only allows https protected Google domains`() {
+        assertTrue(OriginPolicy.shouldAttachGoogleCookies("https://voice.google.com/u/0/voicemail/audio"))
+        assertTrue(OriginPolicy.shouldAttachGoogleCookies("https://lh3.googleusercontent.com/attachment"))
+        assertTrue(OriginPolicy.shouldAttachGoogleCookies("https://accounts.google.com/download"))
+        assertTrue(OriginPolicy.shouldAttachGoogleCookies("https://ssl.gstatic.com/asset.mp3"))
+
+        assertFalse(OriginPolicy.shouldAttachGoogleCookies("http://voice.google.com/u/0/voicemail/audio"))
+        assertFalse(OriginPolicy.shouldAttachGoogleCookies("https://example.com/file.mp3"))
+        assertFalse(OriginPolicy.shouldAttachGoogleCookies("https://google.com.evil.com/file.mp3"))
+        assertFalse(OriginPolicy.shouldAttachGoogleCookies("blob:https://voice.google.com/123"))
+        assertFalse(OriginPolicy.shouldAttachGoogleCookies(""))
+        assertFalse(OriginPolicy.shouldAttachGoogleCookies(null))
+    }
 }

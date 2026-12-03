@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.ValueCallback
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.browser.customtabs.CustomTabsIntent
@@ -23,6 +24,10 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.gvoicewv.data.LayoutMode
 import app.gvoicewv.data.ThemeMode
+import app.gvoicewv.download.DownloadBridgeParser
+import app.gvoicewv.download.DownloadEvent
+import app.gvoicewv.download.DownloadFilenameResolver
+import app.gvoicewv.download.MediaDownloadManager
 import app.gvoicewv.notification.BridgeIncomingAction
 import app.gvoicewv.notification.NotificationBridgeParser
 import app.gvoicewv.notification.NotificationHelper
@@ -38,11 +43,18 @@ import org.json.JSONObject
 class SystemWebViewEngine(
     private val context: Context,
     private val onRequestNotificationPermission: () -> Unit = {},
+    private val onShowFileChooser: (ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean = { _, _ -> false },
+    private val onDownloadEvent: (DownloadEvent) -> Unit = {},
 ) : WebEngineController {
 
     private val appContext: Context = context.applicationContext
     private val _state = MutableStateFlow(WebEngineUiState())
     override val state: StateFlow<WebEngineUiState> = _state.asStateFlow()
+
+    private val mediaDownloadManager = MediaDownloadManager(
+        appContext = appContext,
+        onEvent = { event -> onDownloadEvent(event) },
+    )
 
     private val voiceUiFixesCssText: String by lazy { loadAssetText("web/voice_ui_fixes.css") }
     private val voiceUiFixesJsText: String by lazy { loadAssetText("web/voice_ui_fixes.js") }
@@ -54,6 +66,7 @@ class SystemWebViewEngine(
         )
     }
     private val notificationPolyfillJsText: String by lazy { loadAssetText("web/notification_polyfill.js") }
+    private val blobDownloadHelperJsText: String by lazy { loadAssetText("web/blob_download_helper.js") }
     private val mobileCssText: String by lazy { loadAssetText("web/mobile_layout.css") }
     private val mobileJsText: String by lazy { loadAssetText("web/mobile_layout.js") }
     private val mobileInjectionScript: String by lazy {
@@ -65,6 +78,7 @@ class SystemWebViewEngine(
     }
     private var voiceUiFixesScriptHandler: ScriptHandler? = null
     private var notificationPolyfillScriptHandler: ScriptHandler? = null
+    private var blobDownloadScriptHandler: ScriptHandler? = null
     private var mobileCssScriptHandler: ScriptHandler? = null
     private val pendingPermissionRequests = mutableMapOf<String, JavaScriptReplyProxy>()
     private var currentLayoutMode: LayoutMode? = null
@@ -124,11 +138,23 @@ class SystemWebViewEngine(
                 onOpenExternalBrowser = ::openInExternalBrowser,
                 onDispatchSystemIntent = ::dispatchSystemScheme,
                 computeCanGoBack = GVoiceWebViewClient.Companion::computeCanGoBack,
+                onShowFileChooser = onShowFileChooser,
             )
+
+            setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                handleWebViewDownload(url, userAgent, contentDisposition, mimeType)
+            }
         }
 
         registerOrUpdateVoiceUiFixesHandler(view)
         registerOrUpdateNotificationPolyfillHandler(view)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            blobDownloadScriptHandler = WebViewCompat.addDocumentStartJavaScript(
+                view,
+                blobDownloadHelperJsText,
+                setOf(OriginPolicy.VOICE_ORIGIN),
+            )
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(
                 view,
@@ -136,6 +162,13 @@ class SystemWebViewEngine(
                 setOf(OriginPolicy.VOICE_ORIGIN),
             ) { _, message, sourceOrigin, isMainFrame, replyProxy ->
                 onBridgePostMessage(message, sourceOrigin, isMainFrame, replyProxy)
+            }
+            WebViewCompat.addWebMessageListener(
+                view,
+                JS_DOWNLOAD_BRIDGE_NAME,
+                setOf(OriginPolicy.VOICE_ORIGIN),
+            ) { _, message, sourceOrigin, isMainFrame, _ ->
+                onDownloadBridgePostMessage(message, sourceOrigin, isMainFrame)
             }
         }
 
@@ -239,16 +272,21 @@ class SystemWebViewEngine(
         if (isDestroyed) return
         isDestroyed = true
         pendingPermissionRequests.clear()
+        mediaDownloadManager.close()
         removeMobileScriptHandler()
         removeScriptHandler(voiceUiFixesScriptHandler)
         voiceUiFixesScriptHandler = null
         removeScriptHandler(notificationPolyfillScriptHandler)
         notificationPolyfillScriptHandler = null
+        removeScriptHandler(blobDownloadScriptHandler)
+        blobDownloadScriptHandler = null
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.removeWebMessageListener(webView, JS_BRIDGE_NAME)
+            WebViewCompat.removeWebMessageListener(webView, JS_DOWNLOAD_BRIDGE_NAME)
         }
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.stopLoading()
+        webView.setDownloadListener(null)
         webView.webChromeClient = null
         webView.destroy()
     }
@@ -325,6 +363,7 @@ class SystemWebViewEngine(
     private fun ensureOriginScriptsApplied(targetView: WebView) {
         if (isDestroyed) return
         targetView.evaluateJavascript(buildNotificationPolyfillScript(), null)
+        targetView.evaluateJavascript(blobDownloadHelperJsText, null)
         targetView.evaluateJavascript(
             buildVoiceUiFixesScript(currentThemeMode, currentEffectiveDark),
             null,
@@ -378,6 +417,67 @@ class SystemWebViewEngine(
                     pendingPermissionRequests[action.requestId] = replyProxy
                     onRequestNotificationPermission()
                 }
+            }
+        }
+    }
+
+    private fun onDownloadBridgePostMessage(
+        message: WebMessageCompat,
+        sourceOrigin: Uri,
+        isMainFrame: Boolean,
+    ) {
+        if (isDestroyed || !isMainFrame) return
+        if (OriginPolicy.classify(sourceOrigin.toString()) != OriginPolicy.Destination.VOICE_APP) return
+        val payload = message.data ?: return
+        val action = DownloadBridgeParser.parse(payload) ?: return
+        mediaDownloadManager.handleBridgeAction(action)
+    }
+
+    private fun handleWebViewDownload(
+        rawUrl: String?,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+    ) {
+        if (isDestroyed) return
+        val targetUrl = rawUrl?.trim().orEmpty()
+        if (targetUrl.isEmpty()) return
+
+        val activeUrl = webView.url ?: _state.value.currentUrl
+        val isVoiceActive = OriginPolicy.classify(activeUrl) == OriginPolicy.Destination.VOICE_APP
+
+        when {
+            targetUrl.startsWith("blob:", ignoreCase = true) -> {
+                if (!isVoiceActive) return
+                val suggestedName = if (!contentDisposition.isNullOrBlank()) {
+                    DownloadFilenameResolver.resolve(null, contentDisposition, mimeType)
+                } else {
+                    ""
+                }
+                val jsCall =
+                    "window.__gvoiceWvExportBlob?.(${JSONObject.quote(targetUrl)}, ${JSONObject.quote(suggestedName)}, ${JSONObject.quote(mimeType.orEmpty())});"
+                webView.evaluateJavascript(jsCall, null)
+            }
+
+            targetUrl.startsWith("data:", ignoreCase = true) -> {
+                if (!isVoiceActive) return
+                mediaDownloadManager.saveDataUri(targetUrl, contentDisposition, mimeType)
+            }
+
+            else -> {
+                val dest = OriginPolicy.classify(targetUrl)
+                if (dest != OriginPolicy.Destination.VOICE_APP &&
+                    dest != OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA &&
+                    dest != OriginPolicy.Destination.EXTERNAL_BROWSER
+                ) {
+                    return
+                }
+                mediaDownloadManager.enqueueHttpsDownload(
+                    url = targetUrl,
+                    userAgent = userAgent,
+                    contentDisposition = contentDisposition,
+                    mimeType = mimeType,
+                )
             }
         }
     }
@@ -499,6 +599,7 @@ class SystemWebViewEngine(
 
     companion object {
         private const val JS_BRIDGE_NAME = "GVoiceNativeBridge"
+        private const val JS_DOWNLOAD_BRIDGE_NAME = "GVoiceDownloadBridge"
         private const val UI_FIXES_STYLE_ELEMENT_ID = "gvoice-wv-ui-fixes-css"
         private const val MOBILE_STYLE_ELEMENT_ID = "gvoice-wv-mobile-css"
         private const val DARK_WEBVIEW_BG_COLOR = 0xFF131314.toInt()
