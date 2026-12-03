@@ -37,24 +37,32 @@ GVoice WV keeps your Google Account session persistent in Android System WebView
 - **JDK:** Java 21 (configured via [`gradle/gradle-daemon-jvm.properties`](gradle/gradle-daemon-jvm.properties))
 - **Android SDK:** Platform 35 (`compileSdk = 35`); set `ANDROID_HOME` or add `sdk.dir=/path/to/Android/Sdk` in `local.properties`
 
-Run unit tests, Android Lint, and build the debug APK:
+Run unit tests, Android Lint, instrumented tests, and APK builds:
 
 ```bash
 ./gradlew testDebugUnitTest
 ./gradlew lintDebug
+./gradlew lintRelease
 ./gradlew assembleDebug
+./gradlew assembleRelease
+./gradlew connectedDebugAndroidTest
 ```
 
-Debug APK output:
+Outputs:
 
 ```text
 app/build/outputs/apk/debug/app-debug.apk
+app/build/outputs/apk/release/app-release-unsigned.apk   # or app-release.apk when signed
+app/build/outputs/mapping/release/mapping.txt
 ```
+
+Release builds enable R8 code minification (`isMinifyEnabled = true`) and resource shrinking (`isShrinkResources = true`) using [`proguard-rules.pro`](app/proguard-rules.pro). To sign release builds automatically, set `GVOICE_RELEASE_STORE_FILE`, `GVOICE_RELEASE_STORE_PASSWORD`, `GVOICE_RELEASE_KEY_ALIAS`, and `GVOICE_RELEASE_KEY_PASSWORD` in your environment.
 
 ## Project Structure
 
 ```text
 app/
+  proguard-rules.pro             # R8 keep/line-number rules for release builds
   src/main/
     assets/web/
       blob_download_helper.js    # Origin-scoped blob: download & chunked bridge helper
@@ -93,4 +101,5 @@ app/
         WebEngineHost.kt         # Process-scoped WebView host across configuration/keep-alive
         WebPermissionPolicy.kt   # Origin-locked audio capture permission policy
   src/test/kotlin/app/gvoicewv/  # JVM unit tests (routing, calls, permissions, notifications)
+  src/androidTest/kotlin/app/gvoicewv/ # Compose UI, DataStore & notification channel tests
 ```

@@ -1,0 +1,65 @@
+package app.gvoicewv.notification
+
+import android.app.NotificationManager
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.gvoicewv.call.CallUiState
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class NotificationHelperTest {
+
+    @Test
+    fun ensureChannelsRegistersAllSixChannelsAndIncomingCallAttributes() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        NotificationHelper.ensureChannels(context)
+
+        val notificationManager =
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        val expectedIds = listOf(
+            NotificationHelper.CHANNEL_MESSAGES,
+            NotificationHelper.CHANNEL_VOICEMAIL,
+            NotificationHelper.CHANNEL_CALLS,
+            NotificationHelper.CHANNEL_INCOMING_CALL,
+            NotificationHelper.CHANNEL_KEEP_ALIVE,
+            NotificationHelper.CHANNEL_ACTIVE_CALL,
+        )
+        expectedIds.forEach { channelId ->
+            assertNotNull("Expected notification channel $channelId", notificationManager.getNotificationChannel(channelId))
+        }
+
+        val incomingChannel = notificationManager.getNotificationChannel(NotificationHelper.CHANNEL_INCOMING_CALL)!!
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, incomingChannel.importance)
+        assertTrue(incomingChannel.shouldVibrate())
+        assertArrayEquals(longArrayOf(0L, 1000L, 1000L), incomingChannel.vibrationPattern)
+        if (RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) != null) {
+            assertEquals(
+                AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
+                incomingChannel.audioAttributes?.usage,
+            )
+        }
+    }
+
+    @Test
+    fun foregroundServiceNotificationsTargetDedicatedChannels() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+        val keepAliveNotification = NotificationHelper.buildKeepAliveNotification(context)
+        assertEquals(NotificationHelper.CHANNEL_KEEP_ALIVE, keepAliveNotification.channelId)
+
+        val activeCallNotification = NotificationHelper.buildActiveCallNotification(
+            context,
+            CallUiState(isCallActive = true),
+        )
+        assertEquals(NotificationHelper.CHANNEL_ACTIVE_CALL, activeCallNotification.channelId)
+    }
+}
