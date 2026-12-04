@@ -1,5 +1,6 @@
 package app.gvoicewv.notification
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
@@ -56,10 +57,30 @@ class NotificationHelperTest {
         val keepAliveNotification = NotificationHelper.buildKeepAliveNotification(context)
         assertEquals(NotificationHelper.CHANNEL_KEEP_ALIVE, keepAliveNotification.channelId)
 
+        val incomingCallNotification = NotificationHelper.buildIncomingCallNotification(
+            context = context,
+            callerTitle = "Jane Doe",
+            callerSubtitle = "(555) 010-1234",
+        )
+        assertEquals(NotificationHelper.CHANNEL_INCOMING_CALL, incomingCallNotification.channelId)
+        assertEquals(Notification.CATEGORY_CALL, incomingCallNotification.category)
+        assertEquals(Notification.VISIBILITY_PUBLIC, incomingCallNotification.visibility)
+        assertTrue((incomingCallNotification.flags and Notification.FLAG_INSISTENT) != 0)
+        assertNotNull(incomingCallNotification.fullScreenIntent)
+        assertEquals(
+            "android.app.Notification\$CallStyle",
+            incomingCallNotification.extras.getString(Notification.EXTRA_TEMPLATE),
+        )
+
         val activeCallNotification = NotificationHelper.buildActiveCallNotification(
             context,
-            CallUiState(isCallActive = true),
+            CallUiState(isCallActive = true, activeCallerName = "Jane Doe"),
         )
         assertEquals(NotificationHelper.CHANNEL_ACTIVE_CALL, activeCallNotification.channelId)
+        assertEquals(Notification.CATEGORY_CALL, activeCallNotification.category)
+        assertEquals(
+            "android.app.Notification\$CallStyle",
+            activeCallNotification.extras.getString(Notification.EXTRA_TEMPLATE),
+        )
     }
 }

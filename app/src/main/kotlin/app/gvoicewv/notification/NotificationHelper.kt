@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import app.gvoicewv.MainActivity
@@ -241,6 +242,19 @@ object NotificationHelper {
         }
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
 
+        NotificationManagerCompat.from(context).notify(
+            INCOMING_CALL_NOTIFICATION_ID,
+            buildIncomingCallNotification(context, callerTitle, callerSubtitle),
+        )
+    }
+
+    fun buildIncomingCallNotification(
+        context: Context,
+        callerTitle: String,
+        callerSubtitle: String,
+    ): Notification {
+        ensureChannels(context)
+
         val defaultIncoming = context.getString(R.string.incoming_call_default_title)
         val cleanTitle = callerTitle.trim().ifBlank { defaultIncoming }
         val cleanSubtitle = callerSubtitle.trim().ifBlank {
@@ -250,6 +264,10 @@ object NotificationHelper {
                 defaultIncoming
             }
         }
+        val caller = Person.Builder()
+            .setName(cleanTitle)
+            .setImportant(true)
+            .build()
 
         val fullScreenIntent = Intent(context, MainActivity::class.java).apply {
             action = ACTION_INCOMING_CALL_FULL_SCREEN
@@ -291,7 +309,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALL)
+        return NotificationCompat.Builder(context, CHANNEL_INCOMING_CALL)
             .setSmallIcon(R.drawable.ic_stat_gv_notification)
             .setColor(BRAND_COLOR)
             .setContentTitle(cleanTitle)
@@ -304,14 +322,17 @@ object NotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(fullScreenPendingIntent)
             .setFullScreenIntent(fullScreenPendingIntent, true)
-            .addAction(0, context.getString(R.string.call_action_decline), declinePendingIntent)
-            .addAction(0, context.getString(R.string.call_action_answer), answerPendingIntent)
+            .setStyle(
+                NotificationCompat.CallStyle.forIncomingCall(
+                    caller,
+                    declinePendingIntent,
+                    answerPendingIntent,
+                ),
+            )
             .build()
             .apply {
                 flags = flags or Notification.FLAG_INSISTENT
             }
-
-        NotificationManagerCompat.from(context).notify(INCOMING_CALL_NOTIFICATION_ID, notification)
     }
 
     fun cancelIncomingCallNotification(context: Context) {
@@ -400,10 +421,19 @@ object NotificationHelper {
             R.string.call_action_speaker_on
         }
 
+        val callerLabel = callState.activeCallerName
+            ?.trim()
+            .orEmpty()
+            .ifBlank { context.getString(R.string.active_call_notif_title) }
+        val caller = Person.Builder()
+            .setName(callerLabel)
+            .setImportant(true)
+            .build()
+
         return NotificationCompat.Builder(context, CHANNEL_ACTIVE_CALL)
             .setSmallIcon(R.drawable.ic_stat_gv_notification)
             .setColor(BRAND_COLOR)
-            .setContentTitle(context.getString(R.string.active_call_notif_title))
+            .setContentTitle(callerLabel)
             .setContentText(context.getString(routeRes))
             .setOngoing(true)
             .setSilent(true)
@@ -411,8 +441,8 @@ object NotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setContentIntent(contentIntent)
+            .setStyle(NotificationCompat.CallStyle.forOngoingCall(caller, endCallPendingIntent))
             .addAction(0, context.getString(speakerActionRes), toggleSpeakerPendingIntent)
-            .addAction(0, context.getString(R.string.call_action_end), endCallPendingIntent)
             .build()
     }
 
@@ -427,9 +457,11 @@ object NotificationHelper {
             return
         }
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-        NotificationManagerCompat.from(context).notify(
-            ACTIVE_CALL_NOTIFICATION_ID,
-            buildActiveCallNotification(context, callState),
-        )
+        runCatching {
+            NotificationManagerCompat.from(context).notify(
+                ACTIVE_CALL_NOTIFICATION_ID,
+                buildActiveCallNotification(context, callState),
+            )
+        }
     }
 }

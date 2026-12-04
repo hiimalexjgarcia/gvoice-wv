@@ -9,6 +9,8 @@ import java.util.Locale
 sealed interface InboundRoute {
     data class Dial(val phoneNumber: String, val targetUrl: String) : InboundRoute
 
+    data class OpenSection(val targetUrl: String) : InboundRoute
+
     data class ComposeMessage(
         val recipient: String?,
         val body: String?,
@@ -30,11 +32,22 @@ object IntentRouter {
     const val ACTION_VIEW = "android.intent.action.VIEW"
     const val ACTION_SENDTO = "android.intent.action.SENDTO"
     const val ACTION_SEND = "android.intent.action.SEND"
+    const val ACTION_SHORTCUT_CALLS = "app.gvoicewv.action.SHORTCUT_CALLS"
+    const val ACTION_SHORTCUT_MESSAGES = "app.gvoicewv.action.SHORTCUT_MESSAGES"
+    const val ACTION_SHORTCUT_VOICEMAIL = "app.gvoicewv.action.SHORTCUT_VOICEMAIL"
 
     private const val VOICE_CALLS_BASE = "https://voice.google.com/u/0/calls?a=nc,"
+    private const val VOICE_CALLS_URL = "https://voice.google.com/u/0/calls"
     private const val VOICE_MESSAGES_URL = "https://voice.google.com/u/0/messages"
+    private const val VOICE_VOICEMAIL_URL = "https://voice.google.com/u/0/voicemail"
 
     fun route(action: String?, dataUri: String?, sharedText: String?): InboundRoute {
+        when (action) {
+            ACTION_SHORTCUT_CALLS -> return InboundRoute.OpenSection(VOICE_CALLS_URL)
+            ACTION_SHORTCUT_MESSAGES -> return InboundRoute.OpenSection(VOICE_MESSAGES_URL)
+            ACTION_SHORTCUT_VOICEMAIL -> return InboundRoute.OpenSection(VOICE_VOICEMAIL_URL)
+        }
+
         val trimmedUri = dataUri?.trim().orEmpty()
         val lowerUri = trimmedUri.lowercase(Locale.ROOT)
 

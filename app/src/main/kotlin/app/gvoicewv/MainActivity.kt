@@ -383,6 +383,9 @@ class MainActivity : ComponentActivity() {
             ?: incoming?.getStringExtra("sms_body")
 
         when (val route = IntentRouter.route(incoming?.action, incoming?.dataString, sharedText)) {
+            is InboundRoute.OpenSection -> {
+                webEngine.loadUrl(route.targetUrl)
+            }
             is InboundRoute.Dial -> {
                 webEngine.loadUrl(route.targetUrl)
             }
