@@ -93,4 +93,20 @@ class IntentRouterTest {
         assertEquals(InboundRoute.Default, route)
         assertEquals(OriginPolicy.VOICE_HOME_URL, InboundRoute.Default.TARGET_URL)
     }
+
+    @Test
+    fun `launcher shortcut actions route directly to google voice sections`() {
+        assertEquals(
+            InboundRoute.OpenSection("https://voice.google.com/u/0/calls"),
+            IntentRouter.route(IntentRouter.ACTION_SHORTCUT_CALLS, null, null),
+        )
+        assertEquals(
+            InboundRoute.OpenSection("https://voice.google.com/u/0/messages"),
+            IntentRouter.route(IntentRouter.ACTION_SHORTCUT_MESSAGES, null, null),
+        )
+        assertEquals(
+            InboundRoute.OpenSection("https://voice.google.com/u/0/voicemail"),
+            IntentRouter.route(IntentRouter.ACTION_SHORTCUT_VOICEMAIL, null, null),
+        )
+    }
 }

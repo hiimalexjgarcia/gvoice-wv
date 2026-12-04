@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -96,6 +97,14 @@ class GVoiceChromeClient(
                         OriginPolicy.Destination.BLOCKED -> Unit
                     }
                 }
+                scheduleDestroy()
+                return true
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?,
+            ): Boolean {
                 scheduleDestroy()
                 return true
             }

@@ -20,6 +20,7 @@ data class CallUiState(
         CallAudioRoute.SPEAKER,
     ),
     val incomingCall: IncomingCallInfo? = null,
+    val activeCallerName: String? = null,
 )
 
 sealed interface CallBridgeAction {

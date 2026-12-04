@@ -42,8 +42,6 @@
     <string name="keep_alive_notif_text">Listening for incoming calls and messages</string>
     <string name="keep_alive_stop_action">Turn off</string>
     <string name="incoming_call_default_title">Incoming call</string>
-    <string name="call_action_answer">Answer</string>
-    <string name="call_action_decline">Decline</string>
     <string name="active_call_notif_title">Google Voice call in progress</string>
     <string name="call_audio_route_earpiece">Earpiece</string>
     <string name="call_audio_route_speaker">Speaker</string>
@@ -67,4 +65,10 @@
     <string name="share_action">Share</string>
     <string name="share_chooser_title">Share downloaded file</string>
     <string name="file_picker_unavailable">Unable to open file picker</string>
+    <string name="shortcut_calls_short">Calls</string>
+    <string name="shortcut_calls_long">Open Calls</string>
+    <string name="shortcut_messages_short">Messages</string>
+    <string name="shortcut_messages_long">Open Messages</string>
+    <string name="shortcut_voicemail_short">Voicemail</string>
+    <string name="shortcut_voicemail_long">Open Voicemail</string>
 </resources>

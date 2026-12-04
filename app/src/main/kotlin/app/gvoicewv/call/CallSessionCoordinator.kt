@@ -23,6 +23,7 @@ object CallSessionCoordinator {
     private var audioRouter: CallAudioRouter? = null
     private var isAppForeground: Boolean = true
     private var activeIncomingWebTag: String? = null
+    private var activeCallerName: String? = null
 
     fun setAppForeground(isForeground: Boolean) {
         isAppForeground = isForeground
@@ -88,8 +89,15 @@ object CallSessionCoordinator {
     fun onCallStarted(context: Context) {
         val appContext = context.applicationContext
         activeIncomingWebTag = null
-        if (_state.value.incomingCall != null) {
-            _state.value = _state.value.copy(incomingCall = null)
+        activeCallerName = _state.value.incomingCall
+            ?.callerTitle
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.equals(DEFAULT_INCOMING_TITLE, ignoreCase = true) }
+        if (_state.value.incomingCall != null || activeCallerName != null) {
+            _state.value = _state.value.copy(
+                incomingCall = null,
+                activeCallerName = activeCallerName,
+            )
         }
         NotificationHelper.cancelIncomingCallNotification(appContext)
         val router = getOrCreateRouter(appContext)
@@ -99,10 +107,12 @@ object CallSessionCoordinator {
 
     fun onCallEnded(context: Context) {
         val appContext = context.applicationContext
+        activeCallerName = null
         audioRouter?.stopCall()
         _state.value = CallUiState(
             isCallActive = false,
             incomingCall = _state.value.incomingCall,
+            activeCallerName = null,
         )
         CallForegroundService.stop(appContext)
     }
@@ -135,10 +145,12 @@ object CallSessionCoordinator {
     }
 
     fun stopAudioOnly() {
+        activeCallerName = null
         audioRouter?.stopCall()
         _state.value = CallUiState(
             isCallActive = false,
             incomingCall = _state.value.incomingCall,
+            activeCallerName = null,
         )
     }
 
@@ -147,7 +159,11 @@ object CallSessionCoordinator {
         if (existing != null) return existing
         return CallAudioRouter(appContext) { updated ->
             val prevState = _state.value
-            val merged = updated.copy(incomingCall = prevState.incomingCall)
+            val resolvedActiveCaller = if (updated.isCallActive) activeCallerName else null
+            val merged = updated.copy(
+                incomingCall = prevState.incomingCall,
+                activeCallerName = resolvedActiveCaller,
+            )
             _state.value = merged
             if (prevState.isCallActive && merged.isCallActive) {
                 NotificationHelper.updateActiveCallNotification(appContext, merged)

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_calls"
+        android:shortcutId="shortcut_calls"
+        android:shortcutLongLabel="@string/shortcut_calls_long"
+        android:shortcutShortLabel="@string/shortcut_calls_short">
+        <intent
+            android:action="app.gvoicewv.action.SHORTCUT_CALLS"
+            android:targetClass="app.gvoicewv.MainActivity"
+            android:targetPackage="app.gvoicewv" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_messages"
+        android:shortcutId="shortcut_messages"
+        android:shortcutLongLabel="@string/shortcut_messages_long"
+        android:shortcutShortLabel="@string/shortcut_messages_short">
+        <intent
+            android:action="app.gvoicewv.action.SHORTCUT_MESSAGES"
+            android:targetClass="app.gvoicewv.MainActivity"
+            android:targetPackage="app.gvoicewv" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_voicemail"
+        android:shortcutId="shortcut_voicemail"
+        android:shortcutLongLabel="@string/shortcut_voicemail_long"
+        android:shortcutShortLabel="@string/shortcut_voicemail_short">
+        <intent
+            android:action="app.gvoicewv.action.SHORTCUT_VOICEMAIL"
+            android:targetClass="app.gvoicewv.MainActivity"
+            android:targetPackage="app.gvoicewv" />
+    </shortcut>
+</shortcuts>
