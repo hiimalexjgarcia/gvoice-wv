@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -99,6 +100,23 @@ class SystemWebViewEngine(
     private var isDestroyed = false
 
     val webView: WebView = createConfiguredWebView()
+
+    /**
+     * Stable container returned to Compose. The WebView is temporarily moved out of this
+     * container into [backgroundWindow] when the Activity is stopped, then moved back when the
+     * Activity starts again.
+     */
+    val hostView: FrameLayout = FrameLayout(context).apply {
+        addView(
+            webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+    }
+
+    private val backgroundWindow = BackgroundWebViewWindow(appContext)
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(): WebView {
@@ -294,6 +312,47 @@ class SystemWebViewEngine(
         runCatching { CookieManager.getInstance().flush() }
     }
 
+    /**
+     * Moves the WebView back into the Activity container, cancelling background overlay
+     * hosting. Safe to call when the WebView was never moved out.
+     */
+    fun moveWebViewToHost() {
+        if (isDestroyed) return
+        backgroundWindow.detach(webView)
+        if (webView.parent !== hostView) {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            hostView.addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+    }
+
+    /**
+     * Moves the WebView into the small overlay window so Chromium keeps the page visible while
+     * the Activity is stopped. Returns `false` when overlay permission has not been granted.
+     */
+    fun moveWebViewToBackgroundWindow(): Boolean {
+        if (isDestroyed) return false
+        if (backgroundWindow.isAttached) return true
+        return backgroundWindow.attach(webView)
+    }
+
+    fun detachWebViewFromBackgroundWindow() {
+        backgroundWindow.detach(webView)
+    }
+
+    fun detachWebViewFromHost() {
+        if (webView.parent === hostView) {
+            hostView.removeView(webView)
+        }
+    }
+
+    fun canUseBackgroundWindow(): Boolean = backgroundWindow.canHost()
+
     override fun destroy() {
         if (isDestroyed) return
         isDestroyed = true
@@ -316,7 +375,9 @@ class SystemWebViewEngine(
             WebViewCompat.removeWebMessageListener(webView, JS_DOWNLOAD_BRIDGE_NAME)
             WebViewCompat.removeWebMessageListener(webView, JS_CALL_BRIDGE_NAME)
         }
+        backgroundWindow.detach(webView)
         (webView.parent as? ViewGroup)?.removeView(webView)
+        (hostView.parent as? ViewGroup)?.removeView(hostView)
         webView.stopLoading()
         webView.setDownloadListener(null)
         webView.webChromeClient = null
@@ -478,6 +539,10 @@ class SystemWebViewEngine(
 
     private fun ensureOriginScriptsApplied(targetView: WebView) {
         if (isDestroyed) return
+        // Clear the one-time init guard so the polyfill fully re-installs on every Voice page
+        // load, including account switches where the SPA reloads without a new document context
+        // but Google Voice's code may have replaced window.Notification with its own stub.
+        targetView.evaluateJavascript("window.__gvoiceWvNotifPolyfillInit = false;", null)
         targetView.evaluateJavascript(buildNotificationPolyfillScript(), null)
         targetView.evaluateJavascript(blobDownloadHelperJsText, null)
         targetView.evaluateJavascript(callLifecycleBridgeJsText, null)

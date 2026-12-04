@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private val systemNightState = mutableStateOf(false)
     private val notificationsAllowedState = mutableStateOf(false)
     private val ignoringBatteryState = mutableStateOf(true)
+    private val displayOverOtherAppsState = mutableStateOf(true)
     private val snackbarEvents = MutableSharedFlow<UiNotice>(extraBufferCapacity = 8)
     private var prefsLoaded = false
     private var initialLoadStarted = false
@@ -154,6 +155,7 @@ class MainActivity : ComponentActivity() {
         systemNightState.value = SystemWebViewEngine.isNightModeActive(this)
         notificationsAllowedState.value = NotificationHelper.canPostNotifications(this)
         ignoringBatteryState.value = isIgnoringBatteryOptimizations()
+        displayOverOtherAppsState.value = Settings.canDrawOverlays(this)
         webEngine = WebEngineHost.attach(
             activity = this,
             onRequestNotificationPermission = { requestNotificationsPermission(fromUserButton = false) },
@@ -168,14 +170,19 @@ class MainActivity : ComponentActivity() {
             LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_START -> {
+                        WebEngineHost.moveToHost()
                         CallSessionCoordinator.setAppForeground(true)
                         webEngine.setAppForeground(true)
+                        displayOverOtherAppsState.value = Settings.canDrawOverlays(this)
                     }
 
                     Lifecycle.Event.ON_STOP -> {
                         CallSessionCoordinator.setAppForeground(false)
                         webEngine.setAppForeground(false)
                         webEngine.flushCookies()
+                        if (shouldKeepAliveInBackground()) {
+                            WebEngineHost.moveToBackgroundWindow()
+                        }
                     }
 
                     else -> Unit
@@ -295,7 +302,7 @@ class MainActivity : ComponentActivity() {
                     onDismissAuthBanner = { webEngine.dismissAuthBlockedBanner() },
                     webContent = { modifier ->
                         AndroidView(
-                            factory = { webEngine.webView },
+                            factory = { webEngine.hostView },
                             modifier = modifier,
                         )
                     },
@@ -336,6 +343,9 @@ class MainActivity : ComponentActivity() {
         }
         super.onDestroy()
     }
+
+    private fun shouldKeepAliveInBackground(): Boolean =
+        settingsState.value.backgroundNotifications && notificationsAllowedState.value
 
     private fun isEffectiveDark(themeMode: ThemeMode, systemNight: Boolean): Boolean =
         when (themeMode) {

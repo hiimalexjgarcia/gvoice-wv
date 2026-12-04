@@ -600,6 +600,32 @@
     }
   }
 
+  function isUiLayoutCheck() {
+    // Returns true if the caller is a constructor (`new`) or `.configure()` method.
+    // These are synchronous GV UI layout checks that need to see 'mobileclient'.
+    var stack;
+    try {
+      if (nativeCaptureStackTrace) {
+        var holder = {};
+        nativeCaptureStackTrace(holder, isUiLayoutCheck);
+        stack = holder.stack;
+      } else {
+        stack = new NativeError().stack;
+      }
+    } catch (_) {
+      return false;
+    }
+    if (typeof stack !== 'string') return false;
+    var lines = stack.split('\n');
+    var limit = Math.min(lines.length, 8);
+    for (var i = 1; i < limit; i++) {
+      if (/\bnew\s+/.test(lines[i]) || /\.configure\s*\(/.test(lines[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function patchClientFlagsArray(cf) {
     if (!Array.isArray(cf)) return;
     for (var i = 0; i < cf.length; i++) {
@@ -615,10 +641,14 @@
         });
         Object.defineProperty(arr, 'indexOf', {
           value: function (searchElement, fromIndex) {
-            if (
-              searchElement === 'mobileclient' &&
-              (genDepth > 0 || computedDepth > 0 || isBeforeAppRender() || isRxjsVoipCheck())
-            ) {
+            if (searchElement === 'mobileclient') {
+              // Only expose 'mobileclient' to synchronous UI layout checks:
+              // constructors (new Foo) and .configure() calls. Everything else
+              // — notification dispatch, VoIP checks, generator continuations —
+              // should NOT see mobileclient so GV uses web notifications & WebRTC.
+              if (isUiLayoutCheck()) {
+                return Array.prototype.indexOf.call(this, searchElement, fromIndex);
+              }
               return -1;
             }
             return Array.prototype.indexOf.call(this, searchElement, fromIndex);

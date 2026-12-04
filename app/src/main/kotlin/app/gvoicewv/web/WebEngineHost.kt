@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.MutableContextWrapper
 import android.net.Uri
-import android.view.ViewGroup
 import android.webkit.ValueCallback
 import androidx.activity.ComponentActivity
 import app.gvoicewv.download.DownloadEvent
@@ -40,7 +39,7 @@ object WebEngineHost {
         val existingEngine = engine
         if (existingEngine != null) {
             contextWrapper?.baseContext = activity
-            (existingEngine.webView.parent as? ViewGroup)?.removeView(existingEngine.webView)
+            existingEngine.moveWebViewToHost()
             return existingEngine
         }
 
@@ -88,17 +87,51 @@ object WebEngineHost {
         val currentEngine = engine ?: return
         if (contextWrapper?.baseContext !== activity) return
 
-        (currentEngine.webView.parent as? ViewGroup)?.removeView(currentEngine.webView)
         contextWrapper?.baseContext = activity.applicationContext
         permissionRequester = null
         fileChooserHandler = null
         downloadEventHandler = null
         audioPermissionRequester = null
 
-        if (!keepAliveInBackground) {
+        if (keepAliveInBackground) {
+            // Keep the page visible so Chromium does not freeze its task queues after one minute.
+            if (!currentEngine.moveWebViewToBackgroundWindow()) {
+                currentEngine.detachWebViewFromHost()
+            }
+        } else {
             currentEngine.destroy()
             engine = null
             contextWrapper = null
+        }
+    }
+
+    /**
+     * Moves the WebView into the background overlay window (if permission is granted) so the
+     * embedded Google Voice page keeps syncing while the Activity is stopped.
+     */
+    fun moveToBackgroundWindow(): Boolean = engine?.moveWebViewToBackgroundWindow() ?: false
+
+    fun moveToHost() {
+        engine?.moveWebViewToHost()
+    }
+
+    fun canUseBackgroundWindow(): Boolean = engine?.canUseBackgroundWindow() ?: false
+
+    /**
+     * Stops background hosting without destroying a WebView that a stopped Activity may still
+     * attach again. When no Activity exists any more, the engine is released.
+     */
+    fun stopBackgroundHosting() {
+        val currentEngine = engine ?: return
+        currentEngine.detachWebViewFromBackgroundWindow()
+        if (contextWrapper?.baseContext !is Activity) {
+            currentEngine.destroy()
+            engine = null
+            contextWrapper = null
+            permissionRequester = null
+            fileChooserHandler = null
+            downloadEventHandler = null
+            audioPermissionRequester = null
         }
     }
 

@@ -50,7 +50,7 @@ class KeepAliveService : Service() {
                     this@KeepAliveService,
                     ServiceCompat.STOP_FOREGROUND_REMOVE,
                 )
-                WebEngineHost.releaseIfDetached()
+                WebEngineHost.stopBackgroundHosting()
                 stopSelf()
             }
             return START_NOT_STICKY
