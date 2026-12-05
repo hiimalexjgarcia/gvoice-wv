@@ -65,13 +65,21 @@
   var currentPerm = normalizePerm(window.__gvoiceWvNotifPerm);
   var currentMicPerm = normalizeMicPerm(window.__gvoiceWvMicPerm);
   var nativeForeground = window.__gvoiceWvAppForeground !== false;
-  var seq = 0;
-  var reqSeq = 0;
-  var activeMap = {};
-  var activeOrder = [];
-  var pendingRequests = {};
+  var seq = window.__gvoiceWvNotifSeq || 0;
+  var reqSeq = window.__gvoiceWvReqSeq || 0;
+  var activeMap = window.__gvoiceWvActiveNotifMap || {};
+  var activeOrder = window.__gvoiceWvActiveNotifOrder || [];
+  var pendingRequests = window.__gvoiceWvPendingPermRequests || {};
   var permStatusEntries = [];
   var micPermStatusEntries = [];
+
+  // Persist mutable state across forced polyfill re-installs (SPA/page-finish reapply)
+  // so tapping a notification can still dispatch to the original JS Notification handler.
+  window.__gvoiceWvNotifSeq = seq;
+  window.__gvoiceWvReqSeq = reqSeq;
+  window.__gvoiceWvActiveNotifMap = activeMap;
+  window.__gvoiceWvActiveNotifOrder = activeOrder;
+  window.__gvoiceWvPendingPermRequests = pendingRequests;
 
   function postToBridge(payloadObj) {
     var bridge = window.GVoiceNativeBridge;
@@ -312,6 +320,7 @@
     var self = this;
     var opts = options && typeof options === 'object' ? options : {};
     var notifKey = 'gv-n-' + (++seq);
+    window.__gvoiceWvNotifSeq = seq;
     var resolvedTag =
       opts.tag != null && String(opts.tag).length > 0
         ? String(opts.tag)
