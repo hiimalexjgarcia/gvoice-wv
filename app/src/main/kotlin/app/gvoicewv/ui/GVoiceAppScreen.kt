@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Headset
 import androidx.compose.material.icons.rounded.Person
@@ -656,7 +657,7 @@ private fun AccountsSection(
                         if (account.id != Account.DEFAULT_ID) {
                             IconButton(onClick = { onRemoveAccount(account.id) }) {
                                 Icon(
-                                    imageVector = Icons.Rounded.WarningAmber,
+                                    imageVector = Icons.Rounded.Delete,
                                     contentDescription = stringResource(R.string.account_remove),
                                 )
                             }
