@@ -143,25 +143,31 @@ object NotificationHelper {
     }
 
     fun showWebNotification(context: Context, action: BridgeIncomingAction.ShowNotification) {
-        showWebNotification(context, action, accountLabel = null)
+        showWebNotification(context, action, accountLabel = null, accountId = null, decline = {})
     }
 
     /**
      * Posts a message/voicemail/call notification. When [accountLabel] is provided the
      * notification is grouped per account and labelled with the account, so notifications from
-     * several Google Voice accounts stay distinguishable and bundle cleanly.
+     * several Google Voice accounts stay distinguishable and bundle cleanly. [accountId] and
+     * [decline] are used to route an incoming-call notification to the right account's engine.
      */
     fun showWebNotification(
         context: Context,
         action: BridgeIncomingAction.ShowNotification,
         accountLabel: String?,
+        accountId: String?,
+        decline: () -> Unit,
     ) {
         if (action.category == NotificationCategory.CALLS && action.requireInteraction) {
             CallSessionCoordinator.onIncomingCallStarted(
                 context = context,
+                accountId = accountId.orEmpty(),
+                accountLabel = accountLabel,
                 callerTitle = action.title,
                 callerSubtitle = action.body,
                 webNotifTag = action.tag,
+                decline = decline,
             )
             return
         }
@@ -248,6 +254,7 @@ object NotificationHelper {
         context: Context,
         callerTitle: String,
         callerSubtitle: String,
+        accountLabel: String? = null,
     ) {
         ensureChannels(context)
 
@@ -263,7 +270,7 @@ object NotificationHelper {
 
         NotificationManagerCompat.from(context).notify(
             INCOMING_CALL_NOTIFICATION_ID,
-            buildIncomingCallNotification(context, callerTitle, callerSubtitle),
+            buildIncomingCallNotification(context, callerTitle, callerSubtitle, accountLabel),
         )
     }
 
@@ -271,6 +278,7 @@ object NotificationHelper {
         context: Context,
         callerTitle: String,
         callerSubtitle: String,
+        accountLabel: String? = null,
     ): Notification {
         ensureChannels(context)
 
@@ -328,7 +336,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        return NotificationCompat.Builder(context, CHANNEL_INCOMING_CALL)
+        val builder = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALL)
             .setSmallIcon(R.drawable.ic_stat_gv_notification)
             .setColor(BRAND_COLOR)
             .setContentTitle(cleanTitle)
@@ -348,6 +356,13 @@ object NotificationHelper {
                     answerPendingIntent,
                 ),
             )
+
+        val cleanLabel = accountLabel?.trim().orEmpty()
+        if (cleanLabel.isNotEmpty()) {
+            builder.setSubText(cleanLabel).setGroup(NOTIFICATION_GROUP_PREFIX + cleanLabel)
+        }
+
+        return builder
             .build()
             .apply {
                 flags = flags or Notification.FLAG_INSISTENT

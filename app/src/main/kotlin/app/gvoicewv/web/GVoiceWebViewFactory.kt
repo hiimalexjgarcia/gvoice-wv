@@ -53,6 +53,7 @@ class SystemWebViewEngine(
     private val context: Context,
     private val profileName: String = Profile.DEFAULT_PROFILE_NAME,
     private val accountLabel: String = "",
+    private val accountId: String = "",
     private val onRequestNotificationPermission: () -> Unit = {},
     private val onShowFileChooser: (ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean = { _, _ -> false },
     private val onDownloadEvent: (DownloadEvent) -> Unit = {},
@@ -383,8 +384,8 @@ class SystemWebViewEngine(
         isDestroyed = true
         pendingPermissionRequests.clear()
         denyAndClearAudioPermissionRequests()
-        CallSessionCoordinator.onIncomingCallEnded(appContext)
-        CallSessionCoordinator.onCallEnded(appContext)
+        CallSessionCoordinator.onIncomingCallEnded(appContext, accountId)
+        CallSessionCoordinator.onCallEnded(appContext, accountId)
         mediaDownloadManager.close()
         removeMobileScriptHandler()
         removeScriptHandler(voiceUiFixesScriptHandler)
@@ -607,7 +608,13 @@ class SystemWebViewEngine(
 
         when (action) {
             is BridgeIncomingAction.ShowNotification -> {
-                NotificationHelper.showWebNotification(appContext, action, accountLabel)
+                NotificationHelper.showWebNotification(
+                    context = appContext,
+                    action = action,
+                    accountLabel = accountLabel,
+                    accountId = accountId,
+                    decline = { declineIncomingCall() },
+                )
             }
 
             is BridgeIncomingAction.CloseNotification -> {
@@ -649,16 +656,19 @@ class SystemWebViewEngine(
         if (OriginPolicy.classify(sourceOrigin.toString()) != OriginPolicy.Destination.VOICE_APP) return
         val payload = message.data ?: return
         when (val action = CallBridgeParser.parse(payload)) {
-            CallBridgeAction.CallStarted -> CallSessionCoordinator.onCallStarted(appContext)
-            CallBridgeAction.CallEnded -> CallSessionCoordinator.onCallEnded(appContext)
+            CallBridgeAction.CallStarted -> CallSessionCoordinator.onCallStarted(appContext, accountId, accountLabel)
+            CallBridgeAction.CallEnded -> CallSessionCoordinator.onCallEnded(appContext, accountId)
             is CallBridgeAction.IncomingCallStarted -> {
                 CallSessionCoordinator.onIncomingCallStarted(
                     context = appContext,
+                    accountId = accountId,
+                    accountLabel = accountLabel,
                     callerTitle = action.callerTitle,
                     callerSubtitle = action.callerSubtitle,
+                    decline = { declineIncomingCall() },
                 )
             }
-            CallBridgeAction.IncomingCallEnded -> CallSessionCoordinator.onIncomingCallEnded(appContext)
+            CallBridgeAction.IncomingCallEnded -> CallSessionCoordinator.onIncomingCallEnded(appContext, accountId)
             null -> Unit
         }
     }

@@ -57,6 +57,9 @@ internal class AccountSessionManager(private val appContext: Context) {
 
     fun activeEngine(): SystemWebViewEngine = engines.getValue(activeId)
 
+    /** Returns an already-created engine for [accountId], or `null` if it was never loaded. */
+    fun engineIfPresent(accountId: String): SystemWebViewEngine? = engines[accountId]
+
     fun activeHostView(): android.widget.FrameLayout = activeEngine().hostView
 
     /** Switches the active account, creating and loading its engine on first use. */
@@ -64,6 +67,7 @@ internal class AccountSessionManager(private val appContext: Context) {
         activeId = accountId
         val engine = engineFor(accountId)
         activity?.let { wrappers[accountId]?.baseContext = it }
+        engine.moveWebViewToHost()
         loadIfBlank(engine)
         return engine
     }
@@ -84,6 +88,7 @@ internal class AccountSessionManager(private val appContext: Context) {
             context = wrapper,
             profileName = Account.profileNameFor(accountId),
             accountLabel = labels[accountId] ?: accountId,
+            accountId = accountId,
             onRequestNotificationPermission = cb.onRequestNotificationPermission,
             onShowFileChooser = cb.onShowFileChooser,
             onDownloadEvent = cb.onDownloadEvent,
@@ -102,7 +107,11 @@ internal class AccountSessionManager(private val appContext: Context) {
 
     fun canUseBackgroundWindow(): Boolean = activeEngine().canUseBackgroundWindow()
 
-    /** Detaches the Activity; keeps engines warm in the background or destroys them all. */
+    /**
+     * Detaches the Activity. When [keepAliveInBackground] is set, every account session is moved
+     * into its own background overlay window so all accounts keep syncing; otherwise all engines
+     * are destroyed.
+     */
     fun detach(activity: ComponentActivity, keepAliveInBackground: Boolean) {
         if (activity !== this.activity) return
         for (wrapper in wrappers.values) {
@@ -110,18 +119,21 @@ internal class AccountSessionManager(private val appContext: Context) {
         }
         callbacks = null
         if (keepAliveInBackground) {
-            val engine = engines[activeId]
-            if (engine != null && !engine.moveWebViewToBackgroundWindow()) {
-                engine.detachWebViewFromHost()
+            for (engine in engines.values) {
+                if (!engine.moveWebViewToBackgroundWindow()) {
+                    engine.detachWebViewFromHost()
+                }
             }
         } else {
             destroyAll()
         }
     }
 
-    /** Stops background hosting, releasing engines once no Activity remains attached. */
+    /** Stops background hosting for every session, releasing engines once no Activity remains. */
     fun stopBackgroundHosting() {
-        engines[activeId]?.detachWebViewFromBackgroundWindow()
+        for (engine in engines.values) {
+            engine.detachWebViewFromBackgroundWindow()
+        }
         if (activity == null) {
             destroyAll()
         }

@@ -422,6 +422,7 @@ class MainActivity : ComponentActivity() {
             }
 
             NotificationHelper.ACTION_INCOMING_CALL_FULL_SCREEN -> {
+                CallSessionCoordinator.state.value.accountId?.let { switchAccount(it) }
                 if (webEngine.webView.url.isNullOrBlank()) {
                     webEngine.loadUrl(OriginPolicy.VOICE_HOME_URL)
                 }
@@ -429,11 +430,15 @@ class MainActivity : ComponentActivity() {
             }
 
             NotificationHelper.ACTION_ANSWER_INCOMING_CALL -> {
+                val ringingAccountId = CallSessionCoordinator.state.value.accountId
                 CallSessionCoordinator.dismissIncomingCallNotification(this)
+                if (ringingAccountId != null) {
+                    switchAccount(ringingAccountId)
+                }
                 if (webEngine.webView.url.isNullOrBlank()) {
                     webEngine.loadUrl(OriginPolicy.VOICE_HOME_URL)
                 }
-                webEngine.answerIncomingCall()
+                CallSessionCoordinator.answerIncomingCall(this)
                 return
             }
         }

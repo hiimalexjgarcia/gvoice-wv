@@ -21,6 +21,9 @@ data class CallUiState(
     ),
     val incomingCall: IncomingCallInfo? = null,
     val activeCallerName: String? = null,
+    /** Account that owns the current/ringing call, or `null` when idle. */
+    val accountId: String? = null,
+    val accountLabel: String? = null,
 )
 
 sealed interface CallBridgeAction {

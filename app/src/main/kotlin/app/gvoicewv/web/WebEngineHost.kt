@@ -56,14 +56,30 @@ object WebEngineHost {
         if (current != null) current.requestEndActiveCall(onResult) else onResult(false)
     }
 
+    /** Routes a call control to a specific account's engine (used when the owning account is not active). */
+    fun requestEndActiveCall(accountId: String, onResult: (Boolean) -> Unit) {
+        val engine = manager?.engineIfPresent(accountId)
+        if (engine != null) engine.requestEndActiveCall(onResult) else onResult(false)
+    }
+
     fun answerIncomingCall(onResult: (Boolean) -> Unit = {}) {
         val current = manager?.activeEngine()
         if (current != null) current.answerIncomingCall(onResult) else onResult(false)
     }
 
+    fun answerIncomingCall(accountId: String, onResult: (Boolean) -> Unit = {}) {
+        val engine = manager?.engineIfPresent(accountId)
+        if (engine != null) engine.answerIncomingCall(onResult) else onResult(false)
+    }
+
     fun declineIncomingCall(onResult: (Boolean) -> Unit = {}) {
         val current = manager?.activeEngine()
         if (current != null) current.declineIncomingCall(onResult) else onResult(false)
+    }
+
+    fun declineIncomingCall(accountId: String, onResult: (Boolean) -> Unit = {}) {
+        val engine = manager?.engineIfPresent(accountId)
+        if (engine != null) engine.declineIncomingCall(onResult) else onResult(false)
     }
 
     fun detach(activity: ComponentActivity, keepAliveInBackground: Boolean) {
