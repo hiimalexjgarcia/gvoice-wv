@@ -21,6 +21,8 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.Profile
+import androidx.webkit.ProfileStore
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebSettingsCompat
@@ -49,6 +51,7 @@ import org.json.JSONObject
  */
 class SystemWebViewEngine(
     private val context: Context,
+    private val profileName: String = Profile.DEFAULT_PROFILE_NAME,
     private val onRequestNotificationPermission: () -> Unit = {},
     private val onShowFileChooser: (ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean = { _, _ -> false },
     private val onDownloadEvent: (DownloadEvent) -> Unit = {},
@@ -218,7 +221,8 @@ class SystemWebViewEngine(
             }
         }
 
-        CookieManager.getInstance().apply {
+        bindProfile(view)
+        cookieManager().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(view, true)
         }
@@ -311,8 +315,26 @@ class SystemWebViewEngine(
     }
 
     override fun flushCookies() {
-        runCatching { CookieManager.getInstance().flush() }
+        runCatching { cookieManager().flush() }
     }
+
+    /**
+     * Binds this engine's [WebView] to [profileName] so the session gets an isolated cookie
+     * jar and storage. On engines without multi-profile support the WebView stays on the
+     * process-wide default profile, matching the single-account behavior.
+     */
+    private fun bindProfile(targetView: WebView) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            WebViewCompat.setProfile(targetView, profileName)
+        }
+    }
+
+    private fun cookieManager(): CookieManager =
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            ProfileStore.getInstance().getOrCreateProfile(profileName).getCookieManager()
+        } else {
+            CookieManager.getInstance()
+        }
 
     /**
      * Moves the WebView back into the Activity container, cancelling background overlay
