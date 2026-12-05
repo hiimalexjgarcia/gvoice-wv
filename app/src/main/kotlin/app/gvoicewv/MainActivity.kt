@@ -24,6 +24,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.viewinterop.AndroidView
@@ -36,6 +37,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.gvoicewv.call.CallSessionCoordinator
+import app.gvoicewv.account.Account
+import app.gvoicewv.account.AccountRegistry
 import app.gvoicewv.data.AppPreferences
 import app.gvoicewv.data.ThemeMode
 import app.gvoicewv.data.WrapperSettings
@@ -70,10 +73,13 @@ class MainActivity : ComponentActivity() {
     )
 
     private lateinit var appPreferences: AppPreferences
+    private lateinit var accountRegistry: AccountRegistry
     private lateinit var webEngine: SystemWebViewEngine
     private lateinit var connectivityMonitor: ConnectivityMonitor
 
     private val settingsState = mutableStateOf(WrapperSettings())
+    private val accountsState = mutableStateOf<List<Account>>(emptyList())
+    private val activeAccountIdState = mutableStateOf(Account.DEFAULT_ID)
     private val systemNightState = mutableStateOf(false)
     private val notificationsAllowedState = mutableStateOf(false)
     private val ignoringBatteryState = mutableStateOf(true)
@@ -152,6 +158,7 @@ class MainActivity : ComponentActivity() {
         NotificationHelper.ensureChannels(this)
 
         appPreferences = AppPreferences(applicationContext)
+        accountRegistry = AccountRegistry(applicationContext)
         connectivityMonitor = ConnectivityMonitor(applicationContext)
         systemNightState.value = VoiceWebScripts.isNightModeActive(this)
         notificationsAllowedState.value = NotificationHelper.canPostNotifications(this)
@@ -159,6 +166,7 @@ class MainActivity : ComponentActivity() {
         displayOverOtherAppsState.value = Settings.canDrawOverlays(this)
         webEngine = WebEngineHost.attach(
             activity = this,
+            labels = accountsState.value.associate { it.id to it.label },
             onRequestNotificationPermission = { requestNotificationsPermission(fromUserButton = false) },
             onShowFileChooser = ::launchFileChooser,
             onDownloadEvent = ::handleDownloadEvent,
@@ -166,6 +174,20 @@ class MainActivity : ComponentActivity() {
         )
         webEngine.syncNotificationPermission()
         webEngine.syncMicrophonePermission()
+
+        lifecycleScope.launch {
+            accountRegistry.accounts.collect { accounts ->
+                accountsState.value = accounts
+                WebEngineHost.setAccountLabels(accounts.associate { it.id to it.label })
+            }
+        }
+        lifecycleScope.launch {
+            accountRegistry.activeAccountId.collect { accountId ->
+                if (accountId != activeAccountIdState.value) {
+                    switchAccount(accountId)
+                }
+            }
+        }
 
         lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
@@ -236,6 +258,7 @@ class MainActivity : ComponentActivity() {
             val effectiveDark = isEffectiveDark(settings.themeMode, systemNight)
 
             GVoiceTheme(darkTheme = effectiveDark) {
+                key(activeAccountIdState.value) {
                 val uiState by webEngine.state.collectAsStateWithLifecycle()
                 val isOnline by connectivityMonitor.isOnline.collectAsStateWithLifecycle()
                 val callUiState by CallSessionCoordinator.state.collectAsStateWithLifecycle()
@@ -268,6 +291,14 @@ class MainActivity : ComponentActivity() {
                     uiState = uiState,
                     isOnline = isOnline,
                     settings = settings,
+                    accounts = accountsState.value,
+                    activeAccountId = activeAccountIdState.value,
+                    onSelectAccount = { id -> lifecycleScope.launch { accountRegistry.setActive(id) } },
+                    onAddAccount = { label -> lifecycleScope.launch { accountRegistry.addAccount(label) } },
+                    onRemoveAccount = { id -> lifecycleScope.launch { accountRegistry.removeAccount(id) } },
+                    onToggleAccountNotifications = { id, enabled ->
+                        lifecycleScope.launch { accountRegistry.setNotificationsEnabled(id, enabled) }
+                    },
                     notificationsAllowed = notificationsAllowed,
                     ignoringBatteryOptimizations = ignoringBattery,
                     callUiState = callUiState,
@@ -308,6 +339,7 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                 )
+                }
             }
         }
     }
@@ -347,6 +379,22 @@ class MainActivity : ComponentActivity() {
 
     private fun shouldKeepAliveInBackground(): Boolean =
         settingsState.value.backgroundNotifications && notificationsAllowedState.value
+
+    /**
+     * Switches the foreground WebView to [accountId]'s already-loaded session and re-applies the
+     * current layout, theme, and permission state so the newly shown account renders correctly.
+     */
+    private fun switchAccount(accountId: String) {
+        if (!::webEngine.isInitialized) return
+        webEngine = WebEngineHost.switchAccount(accountId)
+        activeAccountIdState.value = accountId
+        val settings = settingsState.value
+        webEngine.setLayoutMode(settings.layoutMode)
+        webEngine.setTheme(settings.themeMode, isEffectiveDark(settings.themeMode, systemNightState.value))
+        webEngine.setAppForeground(true)
+        webEngine.syncNotificationPermission()
+        webEngine.syncMicrophonePermission()
+    }
 
     private fun isEffectiveDark(themeMode: ThemeMode, systemNight: Boolean): Boolean =
         when (themeMode) {

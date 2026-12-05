@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Headset
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -52,12 +53,14 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -94,6 +97,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.gvoicewv.R
+import app.gvoicewv.account.Account
 import app.gvoicewv.call.CallAudioRoute
 import app.gvoicewv.call.CallUiState
 import app.gvoicewv.data.LayoutMode
@@ -136,6 +140,12 @@ fun GVoiceAppScreen(
     uiState: WebEngineUiState,
     isOnline: Boolean,
     settings: WrapperSettings,
+    accounts: List<Account> = emptyList(),
+    activeAccountId: String = Account.DEFAULT_ID,
+    onSelectAccount: (String) -> Unit = {},
+    onAddAccount: (String) -> Unit = {},
+    onRemoveAccount: (String) -> Unit = {},
+    onToggleAccountNotifications: (String, Boolean) -> Unit = { _, _ -> },
     notificationsAllowed: Boolean,
     ignoringBatteryOptimizations: Boolean,
     snackbarHostState: SnackbarHostState,
@@ -272,6 +282,12 @@ fun GVoiceAppScreen(
                 currentUrl = uiState.currentUrl,
                 isOnline = isOnline,
                 settings = settings,
+                accounts = accounts,
+                activeAccountId = activeAccountId,
+                onSelectAccount = onSelectAccount,
+                onAddAccount = onAddAccount,
+                onRemoveAccount = onRemoveAccount,
+                onToggleAccountNotifications = onToggleAccountNotifications,
                 notificationsAllowed = notificationsAllowed,
                 ignoringBatteryOptimizations = ignoringBatteryOptimizations,
                 onSelectLayoutMode = onSelectLayoutMode,
@@ -542,12 +558,88 @@ private fun PageErrorScreen(
     }
 }
 
+@Composable
+private fun AccountsSection(
+    accounts: List<Account>,
+    activeAccountId: String,
+    onSelectAccount: (String) -> Unit,
+    onAddAccount: (String) -> Unit,
+    onRemoveAccount: (String) -> Unit,
+    onToggleAccountNotifications: (String, Boolean) -> Unit,
+) {
+    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = stringResource(R.string.accounts_section_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = { onAddAccount("Account ${accounts.size + 1}") }) {
+                Text(stringResource(R.string.account_add))
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        accounts.forEach { account ->
+            ListItem(
+                headlineContent = { Text(account.label) },
+                supportingContent = {
+                    Text(
+                        stringResource(
+                            if (account.notificationsEnabled) {
+                                R.string.account_notifications_on
+                            } else {
+                                R.string.account_notifications_off
+                            },
+                        ),
+                    )
+                },
+                leadingContent = {
+                    Icon(imageVector = Icons.Rounded.Person, contentDescription = null)
+                },
+                trailingContent = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(
+                            selected = account.id == activeAccountId,
+                            onClick = { onSelectAccount(account.id) },
+                        )
+                        Switch(
+                            checked = account.notificationsEnabled,
+                            onCheckedChange = { enabled -> onToggleAccountNotifications(account.id, enabled) },
+                        )
+                        if (account.id != Account.DEFAULT_ID) {
+                            IconButton(onClick = { onRemoveAccount(account.id) }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = stringResource(R.string.account_remove),
+                                )
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelectAccount(account.id) },
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OptionsBottomSheetContent(
     currentUrl: String,
     isOnline: Boolean,
     settings: WrapperSettings,
+    accounts: List<Account>,
+    activeAccountId: String,
+    onSelectAccount: (String) -> Unit,
+    onAddAccount: (String) -> Unit,
+    onRemoveAccount: (String) -> Unit,
+    onToggleAccountNotifications: (String, Boolean) -> Unit,
     notificationsAllowed: Boolean,
     ignoringBatteryOptimizations: Boolean,
     onSelectLayoutMode: (LayoutMode) -> Unit,
@@ -601,6 +693,15 @@ private fun OptionsBottomSheetContent(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+
+        AccountsSection(
+            accounts = accounts,
+            activeAccountId = activeAccountId,
+            onSelectAccount = onSelectAccount,
+            onAddAccount = onAddAccount,
+            onRemoveAccount = onRemoveAccount,
+            onToggleAccountNotifications = onToggleAccountNotifications,
+        )
 
         Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text(

@@ -51,6 +51,7 @@ object NotificationHelper {
     const val CHANNEL_ACTIVE_CALL = "gv_active_call"
 
     private const val BRAND_COLOR = 0xFF7C3AED.toInt()
+    private const val NOTIFICATION_GROUP_PREFIX = "gv:acct:"
 
     fun ensureChannels(context: Context) {
         val manager = NotificationManagerCompat.from(context)
@@ -142,6 +143,19 @@ object NotificationHelper {
     }
 
     fun showWebNotification(context: Context, action: BridgeIncomingAction.ShowNotification) {
+        showWebNotification(context, action, accountLabel = null)
+    }
+
+    /**
+     * Posts a message/voicemail/call notification. When [accountLabel] is provided the
+     * notification is grouped per account and labelled with the account, so notifications from
+     * several Google Voice accounts stay distinguishable and bundle cleanly.
+     */
+    fun showWebNotification(
+        context: Context,
+        action: BridgeIncomingAction.ShowNotification,
+        accountLabel: String?,
+    ) {
         if (action.category == NotificationCategory.CALLS && action.requireInteraction) {
             CallSessionCoordinator.onIncomingCallStarted(
                 context = context,
@@ -207,6 +221,11 @@ object NotificationHelper {
                 },
             )
             .setContentIntent(contentIntent)
+
+        val cleanLabel = accountLabel?.trim().orEmpty()
+        if (cleanLabel.isNotEmpty()) {
+            builder.setSubText(cleanLabel).setGroup(NOTIFICATION_GROUP_PREFIX + cleanLabel)
+        }
 
         if (action.body.isNotBlank()) {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(action.body))

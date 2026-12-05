@@ -1,0 +1,145 @@
+package app.gvoicewv.web
+
+import android.app.Activity
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.net.Uri
+import android.webkit.ValueCallback
+import androidx.activity.ComponentActivity
+import app.gvoicewv.account.Account
+import app.gvoicewv.download.DownloadEvent
+
+/**
+ * Bundle of Activity-backed callbacks every [SystemWebViewEngine] needs. A single Activity hosts
+ * all account sessions, so the same callbacks are shared across engines.
+ */
+class EngineCallbacks(
+    val onRequestNotificationPermission: () -> Unit,
+    val onShowFileChooser: (ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean,
+    val onDownloadEvent: (DownloadEvent) -> Unit,
+    val onRequestAudioPermissions: () -> Unit,
+)
+
+/**
+ * Owns one [SystemWebViewEngine] per Google account, each on its own isolated WebKit [Profile],
+ * and tracks which account is active. Switching accounts is an in-memory reparent of the already
+ * loaded WebView, so there is no reload and every account keeps its live session.
+ *
+ * The Activity is attached/detached through per-engine [MutableContextWrapper]s so no [Activity]
+ * instance leaks when the Activity is destroyed while background hosting is active.
+ */
+internal class AccountSessionManager(private val appContext: Context) {
+
+    private var activity: ComponentActivity? = null
+    private var callbacks: EngineCallbacks? = null
+    private var labels: Map<String, String> = emptyMap()
+    private var activeId: String = Account.DEFAULT_ID
+
+    private val wrappers = LinkedHashMap<String, MutableContextWrapper>()
+    private val engines = LinkedHashMap<String, SystemWebViewEngine>()
+
+    fun attach(activity: ComponentActivity, callbacks: EngineCallbacks, labels: Map<String, String>): SystemWebViewEngine {
+        this.activity = activity
+        this.callbacks = callbacks
+        this.labels = labels
+        val engine = engineFor(activeId)
+        wrappers[activeId]?.baseContext = activity
+        engine.moveWebViewToHost()
+        loadIfBlank(engine)
+        return engine
+    }
+
+    fun setAccountLabels(labels: Map<String, String>) {
+        this.labels = labels
+    }
+
+    fun activeId(): String = activeId
+
+    fun activeEngine(): SystemWebViewEngine = engines.getValue(activeId)
+
+    fun activeHostView(): android.widget.FrameLayout = activeEngine().hostView
+
+    /** Switches the active account, creating and loading its engine on first use. */
+    fun switchTo(accountId: String): SystemWebViewEngine {
+        activeId = accountId
+        val engine = engineFor(accountId)
+        activity?.let { wrappers[accountId]?.baseContext = it }
+        loadIfBlank(engine)
+        return engine
+    }
+
+    private fun loadIfBlank(engine: SystemWebViewEngine) {
+        if (engine.webView.url.isNullOrBlank()) {
+            engine.loadUrl(OriginPolicy.VOICE_HOME_URL)
+        }
+    }
+
+    private fun engineFor(accountId: String): SystemWebViewEngine {
+        engines[accountId]?.let { return it }
+        val cb = callbacks ?: error("AccountSessionManager.attach must be called before creating engines")
+        val host = activity ?: appContext
+        val wrapper = MutableContextWrapper(host)
+        wrappers[accountId] = wrapper
+        val engine = SystemWebViewEngine(
+            context = wrapper,
+            profileName = Account.profileNameFor(accountId),
+            accountLabel = labels[accountId] ?: accountId,
+            onRequestNotificationPermission = cb.onRequestNotificationPermission,
+            onShowFileChooser = cb.onShowFileChooser,
+            onDownloadEvent = cb.onDownloadEvent,
+            onRequestAudioPermissions = cb.onRequestAudioPermissions,
+        )
+        engines[accountId] = engine
+        return engine
+    }
+
+    fun moveActiveToHost() {
+        activeEngine().moveWebViewToHost()
+    }
+
+    fun moveActiveToBackgroundWindow(): Boolean =
+        activeEngine().moveWebViewToBackgroundWindow()
+
+    fun canUseBackgroundWindow(): Boolean = activeEngine().canUseBackgroundWindow()
+
+    /** Detaches the Activity; keeps engines warm in the background or destroys them all. */
+    fun detach(activity: ComponentActivity, keepAliveInBackground: Boolean) {
+        if (activity !== this.activity) return
+        for (wrapper in wrappers.values) {
+            wrapper.baseContext = appContext
+        }
+        callbacks = null
+        if (keepAliveInBackground) {
+            val engine = engines[activeId]
+            if (engine != null && !engine.moveWebViewToBackgroundWindow()) {
+                engine.detachWebViewFromHost()
+            }
+        } else {
+            destroyAll()
+        }
+    }
+
+    /** Stops background hosting, releasing engines once no Activity remains attached. */
+    fun stopBackgroundHosting() {
+        engines[activeId]?.detachWebViewFromBackgroundWindow()
+        if (activity == null) {
+            destroyAll()
+        }
+    }
+
+    fun releaseIfDetached() {
+        if (activity == null) {
+            destroyAll()
+        }
+    }
+
+    private fun destroyAll() {
+        for (engine in engines.values) {
+            engine.destroy()
+        }
+        engines.clear()
+        wrappers.clear()
+        activity = null
+        callbacks = null
+    }
+}

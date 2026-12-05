@@ -52,6 +52,7 @@ import org.json.JSONObject
 class SystemWebViewEngine(
     private val context: Context,
     private val profileName: String = Profile.DEFAULT_PROFILE_NAME,
+    private val accountLabel: String = "",
     private val onRequestNotificationPermission: () -> Unit = {},
     private val onShowFileChooser: (ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean = { _, _ -> false },
     private val onDownloadEvent: (DownloadEvent) -> Unit = {},
@@ -606,7 +607,7 @@ class SystemWebViewEngine(
 
         when (action) {
             is BridgeIncomingAction.ShowNotification -> {
-                NotificationHelper.showWebNotification(appContext, action)
+                NotificationHelper.showWebNotification(appContext, action, accountLabel)
             }
 
             is BridgeIncomingAction.CloseNotification -> {

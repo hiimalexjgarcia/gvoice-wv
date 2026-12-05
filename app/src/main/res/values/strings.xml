@@ -53,6 +53,11 @@
     <string name="mic_permission_required">Microphone permission is required for Google Voice calls</string>
     <string name="open_settings_action">Settings</string>
     <string name="notifications_section_label">Notifications</string>
+    <string name="accounts_section_label">Accounts</string>
+    <string name="account_add">Add</string>
+    <string name="account_remove">Remove account</string>
+    <string name="account_notifications_on">Notifications on</string>
+    <string name="account_notifications_off">Notifications off</string>
     <string name="bg_notifications_title">Background notifications</string>
     <string name="bg_notifications_subtitle">Stay connected for incoming calls and messages when minimized</string>
     <string name="allow_notifications_button">Allow notifications</string>

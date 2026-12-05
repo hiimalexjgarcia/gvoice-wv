@@ -1,150 +1,90 @@
 package app.gvoicewv.web
 
 import android.annotation.SuppressLint
-import android.app.Activity
-import android.content.MutableContextWrapper
 import android.net.Uri
 import android.webkit.ValueCallback
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import app.gvoicewv.account.Account
 import app.gvoicewv.download.DownloadEvent
 
 /**
- * Holds a single application-scoped [SystemWebViewEngine] backed by a [MutableContextWrapper]
- * so background Keep-Alive operation or active WebRTC calls can keep Google Voice's WebView
- * running across Activity lifecycle destruction. [detach] always swaps
- * [MutableContextWrapper.baseContext] back to `applicationContext` and clears Activity callback
- * references so no [Activity] instance leaks.
+ * Process-scoped entry point to the app's single [AccountSessionManager]. One [SystemWebViewEngine]
+ * runs per Google account (each on its own isolated WebKit profile); the manager decides which
+ * account is active and keeps every session warm across Activity lifecycle changes.
  */
 @SuppressLint("StaticFieldLeak")
 object WebEngineHost {
-    private var contextWrapper: MutableContextWrapper? = null
-    private var engine: SystemWebViewEngine? = null
-    private var permissionRequester: (() -> Unit)? = null
-    private var fileChooserHandler: ((ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean)? = null
-    private var downloadEventHandler: ((DownloadEvent) -> Unit)? = null
-    private var audioPermissionRequester: (() -> Unit)? = null
+    private var manager: AccountSessionManager? = null
 
     fun attach(
         activity: ComponentActivity,
+        labels: Map<String, String>,
         onRequestNotificationPermission: () -> Unit,
         onShowFileChooser: (ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean,
         onDownloadEvent: (DownloadEvent) -> Unit,
         onRequestAudioPermissions: () -> Unit,
     ): SystemWebViewEngine {
-        permissionRequester = onRequestNotificationPermission
-        fileChooserHandler = onShowFileChooser
-        downloadEventHandler = onDownloadEvent
-        audioPermissionRequester = onRequestAudioPermissions
-
-        val existingEngine = engine
-        if (existingEngine != null) {
-            contextWrapper?.baseContext = activity
-            existingEngine.moveWebViewToHost()
-            return existingEngine
-        }
-
-        val wrapper = MutableContextWrapper(activity)
-        val createdEngine = SystemWebViewEngine(
-            context = wrapper,
-            onRequestNotificationPermission = { permissionRequester?.invoke() },
-            onShowFileChooser = { callback, spec -> fileChooserHandler?.invoke(callback, spec) ?: false },
-            onDownloadEvent = { event -> downloadEventHandler?.invoke(event) },
-            onRequestAudioPermissions = { audioPermissionRequester?.invoke() },
+        val current = manager ?: AccountSessionManager(activity.applicationContext).also { manager = it }
+        return current.attach(
+            activity = activity,
+            callbacks = EngineCallbacks(
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onShowFileChooser = onShowFileChooser,
+                onDownloadEvent = onDownloadEvent,
+                onRequestAudioPermissions = onRequestAudioPermissions,
+            ),
+            labels = labels,
         )
-        contextWrapper = wrapper
-        engine = createdEngine
-        return createdEngine
     }
 
+    fun setAccountLabels(labels: Map<String, String>) {
+        manager?.setAccountLabels(labels)
+    }
+
+    fun activeId(): String = manager?.activeId() ?: Account.DEFAULT_ID
+
+    fun activeHostView(): FrameLayout =
+        manager?.activeHostView() ?: error("WebEngineHost.attach must be called first")
+
+    /** Switches the active account and returns its already-loaded engine. */
+    fun switchAccount(accountId: String): SystemWebViewEngine =
+        manager?.switchTo(accountId) ?: error("WebEngineHost.attach must be called first")
+
     fun requestEndActiveCall(onResult: (Boolean) -> Unit) {
-        val currentEngine = engine
-        if (currentEngine != null) {
-            currentEngine.requestEndActiveCall(onResult)
-        } else {
-            onResult(false)
-        }
+        val current = manager?.activeEngine()
+        if (current != null) current.requestEndActiveCall(onResult) else onResult(false)
     }
 
     fun answerIncomingCall(onResult: (Boolean) -> Unit = {}) {
-        val currentEngine = engine
-        if (currentEngine != null) {
-            currentEngine.answerIncomingCall(onResult)
-        } else {
-            onResult(false)
-        }
+        val current = manager?.activeEngine()
+        if (current != null) current.answerIncomingCall(onResult) else onResult(false)
     }
 
     fun declineIncomingCall(onResult: (Boolean) -> Unit = {}) {
-        val currentEngine = engine
-        if (currentEngine != null) {
-            currentEngine.declineIncomingCall(onResult)
-        } else {
-            onResult(false)
-        }
+        val current = manager?.activeEngine()
+        if (current != null) current.declineIncomingCall(onResult) else onResult(false)
     }
 
     fun detach(activity: ComponentActivity, keepAliveInBackground: Boolean) {
-        val currentEngine = engine ?: return
-        if (contextWrapper?.baseContext !== activity) return
-
-        contextWrapper?.baseContext = activity.applicationContext
-        permissionRequester = null
-        fileChooserHandler = null
-        downloadEventHandler = null
-        audioPermissionRequester = null
-
-        if (keepAliveInBackground) {
-            // Keep the page visible so Chromium does not freeze its task queues after one minute.
-            if (!currentEngine.moveWebViewToBackgroundWindow()) {
-                currentEngine.detachWebViewFromHost()
-            }
-        } else {
-            currentEngine.destroy()
-            engine = null
-            contextWrapper = null
-        }
+        manager?.detach(activity, keepAliveInBackground)
     }
 
-    /**
-     * Moves the WebView into the background overlay window (if permission is granted) so the
-     * embedded Google Voice page keeps syncing while the Activity is stopped.
-     */
-    fun moveToBackgroundWindow(): Boolean = engine?.moveWebViewToBackgroundWindow() ?: false
+    /** Moves the active session's WebView into the background overlay window, if permitted. */
+    fun moveToBackgroundWindow(): Boolean = manager?.moveActiveToBackgroundWindow() ?: false
 
     fun moveToHost() {
-        engine?.moveWebViewToHost()
+        manager?.moveActiveToHost()
     }
 
-    fun canUseBackgroundWindow(): Boolean = engine?.canUseBackgroundWindow() ?: false
+    fun canUseBackgroundWindow(): Boolean = manager?.canUseBackgroundWindow() ?: false
 
-    /**
-     * Stops background hosting without destroying a WebView that a stopped Activity may still
-     * attach again. When no Activity exists any more, the engine is released.
-     */
+    /** Stops background hosting, releasing engines once no Activity remains attached. */
     fun stopBackgroundHosting() {
-        val currentEngine = engine ?: return
-        currentEngine.detachWebViewFromBackgroundWindow()
-        if (contextWrapper?.baseContext !is Activity) {
-            currentEngine.destroy()
-            engine = null
-            contextWrapper = null
-            permissionRequester = null
-            fileChooserHandler = null
-            downloadEventHandler = null
-            audioPermissionRequester = null
-        }
+        manager?.stopBackgroundHosting()
     }
 
     fun releaseIfDetached() {
-        val base = contextWrapper?.baseContext
-        if (base !is Activity) {
-            engine?.destroy()
-            engine = null
-            contextWrapper = null
-            permissionRequester = null
-            fileChooserHandler = null
-            downloadEventHandler = null
-            audioPermissionRequester = null
-        }
+        manager?.releaseIfDetached()
     }
 }
