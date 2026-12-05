@@ -66,10 +66,23 @@ internal class AccountSessionManager(private val appContext: Context) {
 
     /** Switches the active account, creating and loading its engine on first use. */
     fun switchTo(accountId: String): SystemWebViewEngine {
+        val previousId = activeId
         activeId = accountId
         val engine = engineFor(accountId)
         activity?.let { wrappers[accountId]?.baseContext = it }
+        // Move the previously active engine out of the way but keep it "visible" so it syncs.
+        if (previousId != accountId) {
+            engines[previousId]?.let { prev ->
+                if (!prev.moveWebViewToBackgroundWindow()) {
+                    // No overlay permission: park a 1px WebView in the host so it stays live.
+                    prev.parkInHostView()
+                }
+                prev.setAppForeground(false)
+            }
+        }
         engine.moveWebViewToHost()
+        engine.alpha = 1f
+        engine.setAppForeground(true)
         loadIfBlank(engine)
         return engine
     }
@@ -106,6 +119,38 @@ internal class AccountSessionManager(private val appContext: Context) {
 
     fun moveActiveToBackgroundWindow(): Boolean =
         activeEngine().moveWebViewToBackgroundWindow()
+
+    /** Moves every loaded engine into a background overlay window (used when the app is backgrounded). */
+    fun moveAllToBackgroundWindow(): Boolean {
+        var ok = true
+        var any = false
+        for (engine in engines.values) {
+            any = true
+            if (!engine.moveWebViewToBackgroundWindow()) {
+                // No overlay permission: park in host so it stays "visible".
+                engine.parkInHostView()
+                ok = false
+            }
+        }
+        return if (any) ok else false
+    }
+
+    /** Moves non-active engines into overlay windows so they keep syncing while another account is shown. */
+    fun moveInactiveToBackgroundWindow() {
+        for ((id, engine) in engines) {
+            if (id == activeId) continue
+            if (!engine.moveWebViewToBackgroundWindow()) {
+                engine.parkInHostView()
+            }
+        }
+    }
+
+    /** Applies foreground state: only the active engine is "foreground" when the app is foregrounded. */
+    fun setAppForeground(appIsForeground: Boolean) {
+        for ((id, engine) in engines) {
+            engine.setAppForeground(appIsForeground && id == activeId)
+        }
+    }
 
     fun canUseBackgroundWindow(): Boolean = activeEngine().canUseBackgroundWindow()
 

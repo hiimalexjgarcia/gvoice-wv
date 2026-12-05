@@ -339,12 +339,13 @@ class SystemWebViewEngine(
         }
 
     /**
-     * Moves the WebView back into the Activity container, cancelling background overlay
-     * hosting. Safe to call when the WebView was never moved out.
+     * Moves the WebView back into the Activity container as the active (full-size) view.
+     * Safe to call when the WebView was never moved out.
      */
     fun moveWebViewToHost() {
         if (isDestroyed) return
         backgroundWindow.detach(webView)
+        webView.alpha = 1f
         if (webView.parent !== hostView) {
             (webView.parent as? ViewGroup)?.removeView(webView)
             hostView.addView(
@@ -354,7 +355,38 @@ class SystemWebViewEngine(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
+        } else {
+            // Already in hostView but may be parked tiny; ensure full-size and on top.
+            val lp = webView.layoutParams as? FrameLayout.LayoutParams
+            if (lp == null || lp.width != ViewGroup.LayoutParams.MATCH_PARENT || lp.height != ViewGroup.LayoutParams.MATCH_PARENT) {
+                webView.layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+            webView.bringToFront()
         }
+    }
+
+    /**
+     * Keeps the WebView attached to the Activity host view but tiny (1px) so Chromium treats it
+     * as visible. Used as a fallback when overlay permission is unavailable, so non-active accounts
+     * can keep syncing while another account is shown.
+     */
+    fun parkInHostView() {
+        if (isDestroyed) return
+        backgroundWindow.detach(webView)
+        val onePx = 1
+        if (webView.parent !== hostView) {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            hostView.addView(
+                webView,
+                FrameLayout.LayoutParams(onePx, onePx),
+            )
+        } else {
+            webView.layoutParams = FrameLayout.LayoutParams(onePx, onePx)
+        }
+        webView.alpha = 0.01f
     }
 
     /**
@@ -370,6 +402,10 @@ class SystemWebViewEngine(
     fun detachWebViewFromBackgroundWindow() {
         backgroundWindow.detach(webView)
     }
+
+    var alpha: Float
+        get() = webView.alpha
+        set(value) { webView.alpha = value }
 
     fun detachWebViewFromHost() {
         if (webView.parent === hostView) {

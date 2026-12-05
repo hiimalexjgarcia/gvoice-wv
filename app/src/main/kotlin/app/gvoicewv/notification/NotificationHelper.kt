@@ -477,7 +477,7 @@ object NotificationHelper {
             .setImportant(true)
             .build()
 
-        return NotificationCompat.Builder(context, CHANNEL_ACTIVE_CALL)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ACTIVE_CALL)
             .setSmallIcon(R.drawable.ic_stat_gv_notification)
             .setColor(BRAND_COLOR)
             .setContentTitle(callerLabel)
@@ -490,7 +490,13 @@ object NotificationHelper {
             .setContentIntent(contentIntent)
             .setStyle(NotificationCompat.CallStyle.forOngoingCall(caller, endCallPendingIntent))
             .addAction(0, context.getString(speakerActionRes), toggleSpeakerPendingIntent)
-            .build()
+
+        val accountLabel = callState.accountLabel?.trim().orEmpty()
+        if (accountLabel.isNotEmpty()) {
+            builder.setSubText(accountLabel)
+        }
+
+        return builder.build()
     }
 
     fun updateActiveCallNotification(context: Context, callState: CallUiState) {

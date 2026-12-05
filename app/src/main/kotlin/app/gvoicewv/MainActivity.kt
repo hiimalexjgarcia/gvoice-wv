@@ -195,16 +195,22 @@ class MainActivity : ComponentActivity() {
                     Lifecycle.Event.ON_START -> {
                         WebEngineHost.moveToHost()
                         CallSessionCoordinator.setAppForeground(true)
-                        webEngine.setAppForeground(true)
+                        WebEngineHost.setAppForeground(true)
+                        // Keep non-active accounts "visible" in overlay windows so they keep
+                        // receiving messages/calls while the user views another account.
+                        if (Settings.canDrawOverlays(this)) {
+                            WebEngineHost.moveInactiveToBackgroundWindow()
+                        }
                         displayOverOtherAppsState.value = Settings.canDrawOverlays(this)
                     }
 
                     Lifecycle.Event.ON_STOP -> {
                         CallSessionCoordinator.setAppForeground(false)
-                        webEngine.setAppForeground(false)
+                        WebEngineHost.setAppForeground(false)
                         WebEngineHost.flushAllCookies()
                         if (shouldKeepAliveInBackground()) {
-                            WebEngineHost.moveToBackgroundWindow()
+                            // Keep ALL accounts syncing (including the active one) while minimized.
+                            WebEngineHost.moveAllToBackgroundWindow()
                         }
                     }
 
@@ -407,9 +413,13 @@ class MainActivity : ComponentActivity() {
         val settings = settingsState.value
         webEngine.setLayoutMode(settings.layoutMode)
         webEngine.setTheme(settings.themeMode, isEffectiveDark(settings.themeMode, systemNightState.value))
-        webEngine.setAppForeground(true)
+        WebEngineHost.setAppForeground(true)
         webEngine.syncNotificationPermission()
         webEngine.syncMicrophonePermission()
+        // Keep other signed-in accounts "live" in overlay windows so they receive messages/calls.
+        if (Settings.canDrawOverlays(this)) {
+            WebEngineHost.moveInactiveToBackgroundWindow()
+        }
     }
 
     private fun isEffectiveDark(themeMode: ThemeMode, systemNight: Boolean): Boolean =

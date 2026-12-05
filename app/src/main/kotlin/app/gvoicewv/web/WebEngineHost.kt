@@ -89,6 +89,18 @@ object WebEngineHost {
     /** Moves the active session's WebView into the background overlay window, if permitted. */
     fun moveToBackgroundWindow(): Boolean = manager?.moveActiveToBackgroundWindow() ?: false
 
+    /** Moves every account session into a background overlay window so all accounts keep syncing. */
+    fun moveAllToBackgroundWindow(): Boolean = manager?.moveAllToBackgroundWindow() ?: false
+
+    /** Moves non-active sessions into overlay windows while the Activity is in the foreground. */
+    fun moveInactiveToBackgroundWindow() {
+        manager?.moveInactiveToBackgroundWindow()
+    }
+
+    fun setAppForeground(isForeground: Boolean) {
+        manager?.setAppForeground(isForeground)
+    }
+
     fun moveToHost() {
         manager?.moveActiveToHost()
     }
