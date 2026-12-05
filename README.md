@@ -4,12 +4,13 @@
 
 Native Android wrapper around [Google Voice](https://voice.google.com) (`https://voice.google.com`) built with Kotlin, Jetpack Compose, and AndroidX WebKit.
 
-GVoice WV keeps your Google Account session persistent in Android System WebView, adapts the web interface cleanly for phones, bridges Google Voice web notifications to native Android notification channels, and routes calls and messages from system intents.
+GVoice WV keeps your Google Account session persistent in Android System WebView, adapts the web interface cleanly for phones, bridges Google Voice web notifications to native Android notification channels, and routes calls and messages from system intents. Multiple Google Voice accounts can stay signed in and connected at the same time, each in its own isolated WebView profile.
 
 ## Features
 
 - **Persistent Google Sign-In:** Configured in [`SystemWebViewEngine`](app/src/main/kotlin/app/gvoicewv/web/GVoiceWebViewFactory.kt) with `CookieManager` persistence, `WebSettingsCompat.setWebAuthenticationSupport`, and Safe Browsing.
-- **Native Android Notifications:** Bridges Google Voice web notifications over an origin-locked `WebMessageListener` (`GVoiceNativeBridge`) in [`notification_polyfill.js`](app/src/main/assets/web/notification_polyfill.js) and [`NotificationHelper`](app/src/main/kotlin/app/gvoicewv/notification/NotificationHelper.kt) into four dedicated Android channels (**Messages**, **Voicemail**, **Calls**, and **Incoming calls**). Incoming and ongoing call alerts use `NotificationCompat.CallStyle` with caller `Person` metadata, ring/vibrate (`gv_incoming_call`), lock-screen wake/full-screen intent, native **Answer** / **Decline** / **Hang up** chips (backed by [`IncomingCallActionReceiver`](app/src/main/kotlin/app/gvoicewv/call/IncomingCallActionReceiver.kt)), and background focus/blur sync so Google Voice reliably fires incoming call notifications when minimized. **Note:** notifications are only delivered for the Google account that is currently active in the WebView. If you use multiple Google Voice accounts, only the account you are currently switched to will generate notifications — the app uses a single shared WebView session and cannot maintain simultaneous connections for more than one account at a time.
+- **Native Android Notifications:** Bridges Google Voice web notifications over an origin-locked `WebMessageListener` (`GVoiceNativeBridge`) in [`notification_polyfill.js`](app/src/main/assets/web/notification_polyfill.js) and [`NotificationHelper`](app/src/main/kotlin/app/gvoicewv/notification/NotificationHelper.kt) into four dedicated Android channels (**Messages**, **Voicemail**, **Calls**, and **Incoming calls**). Incoming and ongoing call alerts use `NotificationCompat.CallStyle` with caller `Person` metadata, ring/vibrate (`gv_incoming_call`), lock-screen wake/full-screen intent, native **Answer** / **Decline** / **Hang up** chips (backed by [`IncomingCallActionReceiver`](app/src/main/kotlin/app/gvoicewv/call/IncomingCallActionReceiver.kt)), and background focus/blur sync so Google Voice reliably fires incoming call notifications when minimized. Notifications from each account are grouped and sub-labelled with the account name, and tapping one switches to that account before opening the message.
+- **Multiple Google Voice Accounts:** Each account runs in its own isolated AndroidX WebKit [`Profile`](app/src/main/kotlin/app/gvoicewv/web/AccountSessionManager.kt) (separate cookie jar + storage), so several accounts stay signed in and connected simultaneously. Accounts are stored in a DataStore-backed [`AccountRegistry`](app/src/main/kotlin/app/gvoicewv/account/AccountRegistry.kt) and switched instantly from the options sheet with no reload. While minimized, every account's WebView is kept warm in its own background overlay window so all accounts keep receiving notifications and calls. Only one call is active at a time: an incoming call on a different account while one is busy is auto-declined ([`CallBusyPolicy`](app/src/main/kotlin/app/gvoicewv/call/CallBusyPolicy.kt)), and Answer / Decline / Hang up route to the owning account. Removing an account deletes its isolated profile.
 - **WebRTC Calling, Audio Routing & Call Service:** [`WebPermissionPolicy`](app/src/main/kotlin/app/gvoicewv/web/WebPermissionPolicy.kt) and [`GVoiceChromeClient`](app/src/main/kotlin/app/gvoicewv/web/GVoiceChromeClient.kt) restrict `RESOURCE_AUDIO_CAPTURE` strictly to `https://voice.google.com` after runtime `RECORD_AUDIO` / `BLUETOOTH_CONNECT` grants, while syncing Android's `RECORD_AUDIO` state into `navigator.permissions` (`microphone`) and unlocking Google Voice's web calling/VoIP UI in WebView without UA spoofing. Coordinated by [`CallSessionCoordinator`](app/src/main/kotlin/app/gvoicewv/call/CallSessionCoordinator.kt), active calls detected by [`call_lifecycle_bridge.js`](app/src/main/assets/web/call_lifecycle_bridge.js) switch audio to `MODE_IN_COMMUNICATION` via [`CallAudioRouter`](app/src/main/kotlin/app/gvoicewv/call/CallAudioRouter.kt) (prioritizing Bluetooth/wired headset/earpiece over speakerphone with a proximity screen-off wake lock), display an in-app `ActiveCallAudioBar`, and run [`CallForegroundService`](app/src/main/kotlin/app/gvoicewv/call/CallForegroundService.kt) (`microphone|mediaPlayback`) with Speaker / End Call controls when minimized or locked.
 - **Optional Background Keep-Alive:** [`KeepAliveService`](app/src/main/kotlin/app/gvoicewv/notification/KeepAliveService.kt) runs a low-priority foreground service (`remoteMessaging` on Android 14+) with a **Turn off** notification action so active web sessions stay connected for incoming messages and calls while minimized, backed by [`WebEngineHost`](app/src/main/kotlin/app/gvoicewv/web/WebEngineHost.kt).
 - **Mobile & Desktop Layout Modes:** Origin-scoped CSS/JS ([`mobile_layout.css`](app/src/main/assets/web/mobile_layout.css) + [`mobile_layout.js`](app/src/main/assets/web/mobile_layout.js)) provides responsive viewport sizing, hides the idle call sidebar across mobile routes while promoting active and incoming call UI to a full-screen layout, and collapses the thread list into single-pane drill-down when opening conversations—switchable anytime between **Mobile** and **Desktop**.
@@ -74,8 +75,13 @@ app/
       voice_ui_fixes.js          # Focus guard, live light/dark sync & OneGoogleBar helpers
     kotlin/app/gvoicewv/
       MainActivity.kt            # Single-activity Compose, Photo Picker & SplashScreen host
+      account/
+        Account.kt               # Account model & per-account WebKit profile naming
+        AccountCodec.kt          # Pure account-list serialization for DataStore
+        AccountRegistry.kt       # DataStore-backed account list & active-account selection
       call/
         CallAudioRouter.kt       # MODE_IN_COMMUNICATION audio routing & proximity wake lock
+        CallBusyPolicy.kt        # Single-call-at-a-time auto-decline decision
         CallForegroundService.kt # Active-call microphone|mediaPlayback foreground service
         CallModels.kt            # Call audio route policy & call lifecycle bridge parser
         CallSessionCoordinator.kt # Process-scoped coordinator across service, audio & UI
@@ -90,8 +96,10 @@ app/
         KeepAliveService.kt      # Optional foreground service for background notifications
         NotificationBridgeModels.kt   # Pure-Kotlin WebMessage JSON parser & classifier
         NotificationHelper.kt    # Notification channels, permission checks & posting
+        NotificationTags.kt      # Per-account notification tag namespacing
       ui/GVoiceAppScreen.kt      # Material 3 shell, draggable trigger, options sheet & errors
       web/
+        AccountSessionManager.kt # One isolated engine per account & active-session switching
         FileChooserResolver.kt   # Accept-type mapper for Photo Picker vs document chooser
         GVoiceChromeClient.kt    # Progress, file chooser & multi-window popup isolation
         GVoiceWebViewClient.kt   # Navigation enforcement, back-stack tracking & error handling
