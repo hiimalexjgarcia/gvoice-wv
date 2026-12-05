@@ -304,8 +304,17 @@ class MainActivity : ComponentActivity() {
                     onToggleAccountNotifications = { id, enabled ->
                         lifecycleScope.launch { accountRegistry.setNotificationsEnabled(id, enabled) }
                     },
+                    onRenameAccount = { id, name ->
+                        lifecycleScope.launch {
+                            accountRegistry.renameAccount(id, name)
+                            WebEngineHost.setAccountLabels(accountsState.value.map {
+                                if (it.id == id) it.copy(label = name.trim().ifBlank { it.label }) else it
+                            }.associate { it.id to it.label })
+                        }
+                    },
                     notificationsAllowed = notificationsAllowed,
                     ignoringBatteryOptimizations = ignoringBattery,
+                    canUseBackgroundWindow = displayOverOtherAppsState.value,
                     callUiState = callUiState,
                     snackbarHostState = snackbarHostState,
                     onSelectLayoutMode = { mode ->
@@ -330,6 +339,7 @@ class MainActivity : ComponentActivity() {
                         requestNotificationsPermission(fromUserButton = true)
                     },
                     onOpenBatterySettings = ::openBatteryOptimizationSettings,
+                    onOpenOverlaySettings = ::openOverlaySettings,
                     onToggleCallSpeaker = { CallSessionCoordinator.toggleSpeaker(applicationContext) },
                     onSelectCallRoute = { route -> CallSessionCoordinator.selectRoute(applicationContext, route) },
                     onEndActiveCall = { CallSessionCoordinator.requestEndCall(applicationContext) },
@@ -352,6 +362,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshNotificationAndBatteryStates()
+        displayOverOtherAppsState.value = Settings.canDrawOverlays(this)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -571,6 +582,17 @@ class MainActivity : ComponentActivity() {
                     data = "package:$packageName".toUri()
                 },
             )
+        }
+    }
+
+    private fun openOverlaySettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            "package:$packageName".toUri(),
+        )
+        val opened = runCatching { startActivity(intent) }.isSuccess
+        if (!opened) {
+            openAppDetailsSettings()
         }
     }
 

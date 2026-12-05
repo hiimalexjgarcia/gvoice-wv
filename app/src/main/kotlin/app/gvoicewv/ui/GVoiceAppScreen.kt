@@ -45,6 +45,8 @@ import androidx.compose.material.icons.rounded.Voicemail
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -146,14 +148,17 @@ fun GVoiceAppScreen(
     onAddAccount: (String) -> Unit = {},
     onRemoveAccount: (String) -> Unit = {},
     onToggleAccountNotifications: (String, Boolean) -> Unit = { _, _ -> },
+    onRenameAccount: (String, String) -> Unit = { _, _ -> },
     notificationsAllowed: Boolean,
     ignoringBatteryOptimizations: Boolean,
+    canUseBackgroundWindow: Boolean = true,
     snackbarHostState: SnackbarHostState,
     onSelectLayoutMode: (LayoutMode) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleBackgroundNotifications: (Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenBatterySettings: () -> Unit,
+    onOpenOverlaySettings: () -> Unit = {},
     onQuickNavigate: (String) -> Unit,
     onReload: () -> Unit,
     onOpenExternalBrowser: (String) -> Unit,
@@ -288,8 +293,10 @@ fun GVoiceAppScreen(
                 onAddAccount = onAddAccount,
                 onRemoveAccount = onRemoveAccount,
                 onToggleAccountNotifications = onToggleAccountNotifications,
+                onRenameAccount = onRenameAccount,
                 notificationsAllowed = notificationsAllowed,
                 ignoringBatteryOptimizations = ignoringBatteryOptimizations,
+                canUseBackgroundWindow = canUseBackgroundWindow,
                 onSelectLayoutMode = onSelectLayoutMode,
                 onSelectThemeMode = onSelectThemeMode,
                 onToggleBackgroundNotifications = onToggleBackgroundNotifications,
@@ -297,6 +304,10 @@ fun GVoiceAppScreen(
                 onOpenBatterySettings = {
                     showOptionsSheet = false
                     onOpenBatterySettings()
+                },
+                onOpenOverlaySettings = {
+                    showOptionsSheet = false
+                    onOpenOverlaySettings()
                 },
                 onQuickNavigate = { targetUrl ->
                     showOptionsSheet = false
@@ -566,7 +577,35 @@ private fun AccountsSection(
     onAddAccount: (String) -> Unit,
     onRemoveAccount: (String) -> Unit,
     onToggleAccountNotifications: (String, Boolean) -> Unit,
+    onRenameAccount: (String, String) -> Unit = { _, _ -> },
 ) {
+    var renaming by remember { mutableStateOf<Account?>(null) }
+    var renameText by remember { mutableStateOf("") }
+
+    if (renaming != null) {
+        val target = renaming!!
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text(stringResource(R.string.account_rename_title)) },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.account_name_label)) },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRenameAccount(target.id, renameText)
+                    renaming = null
+                }) { Text(stringResource(R.string.account_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renaming = null }) { Text(stringResource(R.string.dismiss)) }
+            },
+        )
+    }
     Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -594,7 +633,7 @@ private fun AccountsSection(
                             } else {
                                 R.string.account_notifications_off
                             },
-                        ),
+                        ) + if (account.id == activeAccountId) " · Active" else "",
                     )
                 },
                 leadingContent = {
@@ -610,6 +649,10 @@ private fun AccountsSection(
                             checked = account.notificationsEnabled,
                             onCheckedChange = { enabled -> onToggleAccountNotifications(account.id, enabled) },
                         )
+                        TextButton(onClick = {
+                            renameText = account.label
+                            renaming = account
+                        }) { Text(stringResource(R.string.account_rename)) }
                         if (account.id != Account.DEFAULT_ID) {
                             IconButton(onClick = { onRemoveAccount(account.id) }) {
                                 Icon(
@@ -640,13 +683,16 @@ private fun OptionsBottomSheetContent(
     onAddAccount: (String) -> Unit,
     onRemoveAccount: (String) -> Unit,
     onToggleAccountNotifications: (String, Boolean) -> Unit,
+    onRenameAccount: (String, String) -> Unit,
     notificationsAllowed: Boolean,
     ignoringBatteryOptimizations: Boolean,
+    canUseBackgroundWindow: Boolean,
     onSelectLayoutMode: (LayoutMode) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleBackgroundNotifications: (Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenBatterySettings: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
     onQuickNavigate: (String) -> Unit,
     onReload: () -> Unit,
     onOpenExternalBrowser: () -> Unit,
@@ -701,6 +747,7 @@ private fun OptionsBottomSheetContent(
             onAddAccount = onAddAccount,
             onRemoveAccount = onRemoveAccount,
             onToggleAccountNotifications = onToggleAccountNotifications,
+            onRenameAccount = onRenameAccount,
         )
 
         Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
@@ -847,6 +894,15 @@ private fun OptionsBottomSheetContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = onOpenBatterySettings),
+                )
+            }
+            if (settings.backgroundNotifications && accounts.size > 1 && !canUseBackgroundWindow) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.overlay_permission_title)) },
+                    supportingContent = { Text(stringResource(R.string.overlay_permission_subtitle)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenOverlaySettings),
                 )
             }
         }
