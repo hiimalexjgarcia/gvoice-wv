@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -65,23 +64,23 @@ class SystemWebViewEngine(
         onEvent = { event -> onDownloadEvent(event) },
     )
 
-    private val voiceUiFixesCssText: String by lazy { loadAssetText("web/voice_ui_fixes.css") }
-    private val voiceUiFixesJsText: String by lazy { loadAssetText("web/voice_ui_fixes.js") }
+    private val voiceUiFixesCssText: String by lazy { loadAsset("web/voice_ui_fixes.css") }
+    private val voiceUiFixesJsText: String by lazy { loadAsset("web/voice_ui_fixes.js") }
     private val voiceUiFixesBaseScript: String by lazy {
         buildStyleAndScriptInjector(
-            styleElementId = UI_FIXES_STYLE_ELEMENT_ID,
+            styleElementId = VoiceWebScripts.UI_FIXES_STYLE_ELEMENT_ID,
             css = voiceUiFixesCssText,
             js = voiceUiFixesJsText,
         )
     }
-    private val notificationPolyfillJsText: String by lazy { loadAssetText("web/notification_polyfill.js") }
-    private val blobDownloadHelperJsText: String by lazy { loadAssetText("web/blob_download_helper.js") }
-    private val callLifecycleBridgeJsText: String by lazy { loadAssetText("web/call_lifecycle_bridge.js") }
-    private val mobileCssText: String by lazy { loadAssetText("web/mobile_layout.css") }
-    private val mobileJsText: String by lazy { loadAssetText("web/mobile_layout.js") }
+    private val notificationPolyfillJsText: String by lazy { loadAsset("web/notification_polyfill.js") }
+    private val blobDownloadHelperJsText: String by lazy { loadAsset("web/blob_download_helper.js") }
+    private val callLifecycleBridgeJsText: String by lazy { loadAsset("web/call_lifecycle_bridge.js") }
+    private val mobileCssText: String by lazy { loadAsset("web/mobile_layout.css") }
+    private val mobileJsText: String by lazy { loadAsset("web/mobile_layout.js") }
     private val mobileInjectionScript: String by lazy {
         buildStyleAndScriptInjector(
-            styleElementId = MOBILE_STYLE_ELEMENT_ID,
+            styleElementId = VoiceWebScripts.MOBILE_STYLE_ELEMENT_ID,
             css = mobileCssText,
             js = mobileJsText,
         )
@@ -92,10 +91,13 @@ class SystemWebViewEngine(
     private var callLifecycleScriptHandler: ScriptHandler? = null
     private var mobileCssScriptHandler: ScriptHandler? = null
     private val pendingPermissionRequests = mutableMapOf<String, JavaScriptReplyProxy>()
-    private val pendingWebAudioRequests = mutableListOf<PermissionRequest>()
+    private val audioPermissionGate = WebAudioPermissionGate(
+        recordAudioGranted = { micPermissionGranted() },
+        onRequestPermissions = { onRequestAudioPermissions() },
+    )
     private var currentLayoutMode: LayoutMode? = null
     private var currentThemeMode: ThemeMode = ThemeMode.SYSTEM
-    private var currentEffectiveDark: Boolean = isNightModeActive(context)
+    private var currentEffectiveDark: Boolean = VoiceWebScripts.isNightModeActive(context)
     private var isAppForeground: Boolean = true
     private var isDestroyed = false
 
@@ -125,7 +127,7 @@ class SystemWebViewEngine(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            setBackgroundColor(if (currentEffectiveDark) DARK_WEBVIEW_BG_COLOR else Color.WHITE)
+            setBackgroundColor(if (currentEffectiveDark) VoiceWebScripts.DARK_WEBVIEW_BG_COLOR else Color.WHITE)
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -291,7 +293,7 @@ class SystemWebViewEngine(
         currentThemeMode = themeMode
         currentEffectiveDark = effectiveDark
 
-        webView.setBackgroundColor(if (effectiveDark) DARK_WEBVIEW_BG_COLOR else Color.WHITE)
+        webView.setBackgroundColor(if (effectiveDark) VoiceWebScripts.DARK_WEBVIEW_BG_COLOR else Color.WHITE)
         applyWebSettingsDarkConfig(webView.settings, effectiveDark)
 
         if (changed) {
@@ -300,7 +302,7 @@ class SystemWebViewEngine(
 
         val activeUrl = webView.url ?: _state.value.currentUrl
         if (OriginPolicy.classify(activeUrl) == OriginPolicy.Destination.VOICE_APP) {
-            webView.evaluateJavascript(buildThemeApplyJsCall(themeMode, effectiveDark), null)
+            webView.evaluateJavascript(VoiceWebScripts.buildThemeApplyJsCall(themeMode, effectiveDark), null)
         }
     }
 
@@ -386,22 +388,10 @@ class SystemWebViewEngine(
 
     fun onAudioPermissionsResult(recordAudioGranted: Boolean) {
         if (isDestroyed) {
-            denyAndClearAudioPermissionRequests()
+            audioPermissionGate.denyAll()
             return
         }
-        val queued = pendingWebAudioRequests.toList()
-        pendingWebAudioRequests.clear()
-        for (request in queued) {
-            val allowed = WebPermissionPolicy.filterGrantableResources(
-                origin = request.origin?.toString(),
-                requestedResources = request.resources?.toList().orEmpty(),
-            )
-            if (recordAudioGranted && allowed.isNotEmpty()) {
-                runCatching { request.grant(allowed.toTypedArray()) }
-            } else {
-                runCatching { request.deny() }
-            }
-        }
+        audioPermissionGate.resolvePending(recordAudioGranted)
         syncMicrophonePermission()
     }
 
@@ -565,14 +555,12 @@ class SystemWebViewEngine(
         )
     }
 
-    private fun micPermissionJsState(): String =
-        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
+    private fun micPermissionGranted(): Boolean =
+        ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-        ) {
-            "granted"
-        } else {
-            "prompt"
-        }
+
+    private fun micPermissionJsState(): String =
+        if (micPermissionGranted()) "granted" else "prompt"
 
     private fun buildNotificationPolyfillScript(): String {
         val permLiteral = "\"${NotificationHelper.jsPermissionState(appContext)}\""
@@ -657,37 +645,15 @@ class SystemWebViewEngine(
             runCatching { request.deny() }
             return
         }
-        val allowed = WebPermissionPolicy.filterGrantableResources(
-            origin = request.origin?.toString(),
-            requestedResources = request.resources?.toList().orEmpty(),
-        )
-        if (allowed.isEmpty()) {
-            runCatching { request.deny() }
-            return
-        }
-        val hasMic = ContextCompat.checkSelfPermission(
-            appContext,
-            Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasMic) {
-            runCatching { request.grant(allowed.toTypedArray()) }
-        } else {
-            if (request !in pendingWebAudioRequests) {
-                pendingWebAudioRequests.add(request)
-            }
-            onRequestAudioPermissions()
-        }
+        audioPermissionGate.onRequest(request)
     }
 
     private fun handleWebAudioPermissionRequestCanceled(request: PermissionRequest) {
-        pendingWebAudioRequests.remove(request)
+        audioPermissionGate.onCanceled(request)
     }
 
     private fun denyAndClearAudioPermissionRequests() {
-        for (request in pendingWebAudioRequests) {
-            runCatching { request.deny() }
-        }
-        pendingWebAudioRequests.clear()
+        audioPermissionGate.denyAll()
     }
 
     private fun handleWebViewDownload(
@@ -754,7 +720,7 @@ class SystemWebViewEngine(
     }
 
     private fun buildVoiceUiFixesScript(themeMode: ThemeMode, effectiveDark: Boolean): String {
-        val modeLiteral = "\"${toJsThemeMode(themeMode)}\""
+        val modeLiteral = "\"${VoiceWebScripts.toJsThemeMode(themeMode)}\""
         return "window.__gvoiceWvDesiredTheme = { mode: $modeLiteral, dark: $effectiveDark };\n$voiceUiFixesBaseScript"
     }
 
@@ -816,68 +782,18 @@ class SystemWebViewEngine(
         return current is Activity
     }
 
-    private fun loadAssetText(assetPath: String): String =
-        appContext.assets.open(assetPath).bufferedReader().use { it.readText() }
+    private fun loadAsset(assetPath: String): String =
+        VoiceWebScripts.loadAssetText(appContext, assetPath)
 
     private fun buildStyleAndScriptInjector(
         styleElementId: String,
         css: String,
         js: String,
-    ): String {
-        val quotedCss = JSONObject.quote(css)
-        val quotedId = JSONObject.quote(styleElementId)
-        val cssInjector = """
-            (function() {
-              var css = $quotedCss;
-              var styleId = $quotedId;
-              function applyStyle() {
-                var parent = document.head || document.documentElement;
-                if (!parent) return false;
-                var existing = document.getElementById(styleId);
-                if (existing) {
-                  if (existing.textContent !== css) {
-                    existing.textContent = css;
-                  }
-                } else {
-                  var style = document.createElement('style');
-                  style.id = styleId;
-                  style.textContent = css;
-                  parent.appendChild(style);
-                }
-                return true;
-              }
-              if (!applyStyle()) {
-                document.addEventListener('DOMContentLoaded', applyStyle, { once: true });
-              }
-            })();
-        """.trimIndent()
-        return "$cssInjector\n$js"
-    }
+    ): String = VoiceWebScripts.buildStyleAndScriptInjector(styleElementId, css, js)
 
     companion object {
         private const val JS_BRIDGE_NAME = "GVoiceNativeBridge"
         private const val JS_DOWNLOAD_BRIDGE_NAME = "GVoiceDownloadBridge"
         private const val JS_CALL_BRIDGE_NAME = "GVoiceCallBridge"
-        private const val UI_FIXES_STYLE_ELEMENT_ID = "gvoice-wv-ui-fixes-css"
-        private const val MOBILE_STYLE_ELEMENT_ID = "gvoice-wv-mobile-css"
-        private const val DARK_WEBVIEW_BG_COLOR = 0xFF131314.toInt()
-
-        fun isNightModeActive(context: Context): Boolean {
-            val nightMask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-            return nightMask == Configuration.UI_MODE_NIGHT_YES
-        }
-
-        fun toJsThemeMode(themeMode: ThemeMode): String =
-            when (themeMode) {
-                ThemeMode.SYSTEM -> "system"
-                ThemeMode.LIGHT -> "light"
-                ThemeMode.DARK -> "dark"
-            }
-
-        fun buildThemeApplyJsCall(themeMode: ThemeMode, effectiveDark: Boolean): String {
-            val modeLiteral = "\"${toJsThemeMode(themeMode)}\""
-            return "window.__gvoiceWvDesiredTheme={mode:$modeLiteral,dark:$effectiveDark};" +
-                "window.__gvoiceWvApplyTheme?.($modeLiteral,$effectiveDark);"
-        }
     }
 }

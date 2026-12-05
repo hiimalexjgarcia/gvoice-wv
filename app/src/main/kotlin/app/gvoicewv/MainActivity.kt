@@ -52,6 +52,7 @@ import app.gvoicewv.web.FileChooserSpec
 import app.gvoicewv.web.OriginPolicy
 import app.gvoicewv.web.SystemWebViewEngine
 import app.gvoicewv.web.VisualMediaFilter
+import app.gvoicewv.web.VoiceWebScripts
 import app.gvoicewv.web.WebEngineHost
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -152,7 +153,7 @@ class MainActivity : ComponentActivity() {
 
         appPreferences = AppPreferences(applicationContext)
         connectivityMonitor = ConnectivityMonitor(applicationContext)
-        systemNightState.value = SystemWebViewEngine.isNightModeActive(this)
+        systemNightState.value = VoiceWebScripts.isNightModeActive(this)
         notificationsAllowedState.value = NotificationHelper.canPostNotifications(this)
         ignoringBatteryState.value = isIgnoringBatteryOptimizations()
         displayOverOtherAppsState.value = Settings.canDrawOverlays(this)
