@@ -6,6 +6,8 @@ import android.content.MutableContextWrapper
 import android.net.Uri
 import android.webkit.ValueCallback
 import androidx.activity.ComponentActivity
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewFeature
 import app.gvoicewv.account.Account
 import app.gvoicewv.download.DownloadEvent
 
@@ -142,6 +144,34 @@ internal class AccountSessionManager(private val appContext: Context) {
     fun releaseIfDetached() {
         if (activity == null) {
             destroyAll()
+        }
+    }
+
+    /** Flushes every account's cookies so all sessions persist across process death. */
+    fun flushAllCookies() {
+        for (engine in engines.values) {
+            engine.flushCookies()
+        }
+    }
+
+    /**
+     * Drops an account's engine and deletes its isolated WebKit profile (cookie jar + storage).
+     * If the removed account was active, the default account becomes active and is re-hosted.
+     */
+    fun removeAccount(accountId: String) {
+        if (accountId == Account.DEFAULT_ID) return
+        engines.remove(accountId)?.destroy()
+        wrappers.remove(accountId)
+        if (activeId == accountId) {
+            activeId = Account.DEFAULT_ID
+            val fallback = engineFor(Account.DEFAULT_ID)
+            activity?.let { wrappers[Account.DEFAULT_ID]?.baseContext = it }
+            fallback.moveWebViewToHost()
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            runCatching {
+                ProfileStore.getInstance().deleteProfile(Account.profileNameFor(accountId))
+            }
         }
     }
 

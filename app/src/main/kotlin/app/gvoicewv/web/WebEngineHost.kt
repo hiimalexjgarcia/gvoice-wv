@@ -103,4 +103,14 @@ object WebEngineHost {
     fun releaseIfDetached() {
         manager?.releaseIfDetached()
     }
+
+    /** Flushes cookies for every account session, not just the active one. */
+    fun flushAllCookies() {
+        manager?.flushAllCookies()
+    }
+
+    /** Destroys an account's engine and deletes its isolated WebKit profile. */
+    fun removeAccount(accountId: String) {
+        manager?.removeAccount(accountId)
+    }
 }

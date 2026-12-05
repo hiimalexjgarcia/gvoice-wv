@@ -37,6 +37,7 @@ object NotificationHelper {
     const val EXTRA_NOTIF_KEY = "notif_key"
     const val EXTRA_NOTIF_TAG = "notif_tag"
     const val EXTRA_NOTIF_CATEGORY = "notif_category"
+    const val EXTRA_NOTIF_ACCOUNT = "notif_account"
 
     const val KEEP_ALIVE_NOTIFICATION_ID = 1001
     const val ACTIVE_CALL_NOTIFICATION_ID = 1002
@@ -196,6 +197,7 @@ object NotificationHelper {
             putExtra(EXTRA_NOTIF_KEY, action.notifKey)
             putExtra(EXTRA_NOTIF_TAG, action.tag)
             putExtra(EXTRA_NOTIF_CATEGORY, action.category.name)
+            if (!accountId.isNullOrBlank()) putExtra(EXTRA_NOTIF_ACCOUNT, accountId)
         }
 
         val contentIntent = PendingIntent.getActivity(
@@ -237,12 +239,23 @@ object NotificationHelper {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(action.body))
         }
 
-        NotificationManagerCompat.from(context).notify(action.tag, WEB_NOTIFICATION_ID, builder.build())
+        NotificationManagerCompat.from(context).notify(
+            NotificationTags.resolve(accountId, action.tag),
+            WEB_NOTIFICATION_ID,
+            builder.build(),
+        )
     }
 
     fun cancelWebNotification(context: Context, tag: String?) {
+        cancelWebNotification(context, tag, accountId = null)
+    }
+
+    fun cancelWebNotification(context: Context, tag: String?, accountId: String?) {
         if (!tag.isNullOrBlank()) {
-            NotificationManagerCompat.from(context).cancel(tag, WEB_NOTIFICATION_ID)
+            NotificationManagerCompat.from(context).cancel(
+                NotificationTags.resolve(accountId, tag),
+                WEB_NOTIFICATION_ID,
+            )
         }
     }
 

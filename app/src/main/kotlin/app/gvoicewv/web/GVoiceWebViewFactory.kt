@@ -618,7 +618,7 @@ class SystemWebViewEngine(
             }
 
             is BridgeIncomingAction.CloseNotification -> {
-                NotificationHelper.cancelWebNotification(appContext, action.tag)
+                NotificationHelper.cancelWebNotification(appContext, action.tag, accountId)
                 CallSessionCoordinator.onWebNotificationClosed(appContext, action.tag)
             }
 

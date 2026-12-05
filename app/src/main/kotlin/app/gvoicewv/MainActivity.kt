@@ -202,7 +202,7 @@ class MainActivity : ComponentActivity() {
                     Lifecycle.Event.ON_STOP -> {
                         CallSessionCoordinator.setAppForeground(false)
                         webEngine.setAppForeground(false)
-                        webEngine.flushCookies()
+                        WebEngineHost.flushAllCookies()
                         if (shouldKeepAliveInBackground()) {
                             WebEngineHost.moveToBackgroundWindow()
                         }
@@ -295,7 +295,12 @@ class MainActivity : ComponentActivity() {
                     activeAccountId = activeAccountIdState.value,
                     onSelectAccount = { id -> lifecycleScope.launch { accountRegistry.setActive(id) } },
                     onAddAccount = { label -> lifecycleScope.launch { accountRegistry.addAccount(label) } },
-                    onRemoveAccount = { id -> lifecycleScope.launch { accountRegistry.removeAccount(id) } },
+                    onRemoveAccount = { id ->
+                        lifecycleScope.launch {
+                            WebEngineHost.removeAccount(id)
+                            accountRegistry.removeAccount(id)
+                        }
+                    },
                     onToggleAccountNotifications = { id, enabled ->
                         lifecycleScope.launch { accountRegistry.setNotificationsEnabled(id, enabled) }
                     },
@@ -416,7 +421,11 @@ class MainActivity : ComponentActivity() {
                 val notifKey = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_KEY)
                 val tag = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_TAG)
                 val categoryName = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_CATEGORY)
-                NotificationHelper.cancelWebNotification(this, tag)
+                val notifAccount = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_ACCOUNT)
+                if (!notifAccount.isNullOrBlank()) {
+                    switchAccount(notifAccount)
+                }
+                NotificationHelper.cancelWebNotification(this, tag, notifAccount)
                 webEngine.handleNotificationOpen(notifKey, categoryName)
                 return
             }
