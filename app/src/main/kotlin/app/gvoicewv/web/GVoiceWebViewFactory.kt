@@ -35,7 +35,6 @@ import app.gvoicewv.data.LayoutMode
 import app.gvoicewv.data.ThemeMode
 import app.gvoicewv.download.DownloadBridgeParser
 import app.gvoicewv.download.DownloadEvent
-import app.gvoicewv.download.DownloadFilenameResolver
 import app.gvoicewv.download.MediaDownloadManager
 import app.gvoicewv.notification.BridgeIncomingAction
 import app.gvoicewv.notification.NotificationBridgeParser
@@ -105,6 +104,19 @@ class SystemWebViewEngine(
     private var currentEffectiveDark: Boolean = VoiceWebScripts.isNightModeActive(context)
     private var isAppForeground: Boolean = true
     private var isDestroyed = false
+
+    private val downloadRouter by lazy {
+        WebViewDownloadRouter(
+            isVoiceActive = {
+                OriginPolicy.classify(webView.url ?: _state.value.currentUrl) ==
+                    OriginPolicy.Destination.VOICE_APP
+            },
+            exportBlob = { url, suggestedName, mimeType ->
+                webView.evaluateJavascript(buildBlobExportJs(url, suggestedName, mimeType), null)
+            },
+            downloadManager = mediaDownloadManager,
+        )
+    }
 
     val webView: WebView = createConfiguredWebView()
 
@@ -732,46 +744,7 @@ class SystemWebViewEngine(
         mimeType: String?,
     ) {
         if (isDestroyed) return
-        val targetUrl = rawUrl?.trim().orEmpty()
-        if (targetUrl.isEmpty()) return
-
-        val activeUrl = webView.url ?: _state.value.currentUrl
-        val isVoiceActive = OriginPolicy.classify(activeUrl) == OriginPolicy.Destination.VOICE_APP
-
-        when {
-            targetUrl.startsWith("blob:", ignoreCase = true) -> {
-                if (!isVoiceActive) return
-                val suggestedName = if (!contentDisposition.isNullOrBlank()) {
-                    DownloadFilenameResolver.resolve(null, contentDisposition, mimeType)
-                } else {
-                    ""
-                }
-                val jsCall =
-                    "window.__gvoiceWvExportBlob?.(${JSONObject.quote(targetUrl)}, ${JSONObject.quote(suggestedName)}, ${JSONObject.quote(mimeType.orEmpty())});"
-                webView.evaluateJavascript(jsCall, null)
-            }
-
-            targetUrl.startsWith("data:", ignoreCase = true) -> {
-                if (!isVoiceActive) return
-                mediaDownloadManager.saveDataUri(targetUrl, contentDisposition, mimeType)
-            }
-
-            else -> {
-                val dest = OriginPolicy.classify(targetUrl)
-                if (dest != OriginPolicy.Destination.VOICE_APP &&
-                    dest != OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA &&
-                    dest != OriginPolicy.Destination.EXTERNAL_BROWSER
-                ) {
-                    return
-                }
-                mediaDownloadManager.enqueueHttpsDownload(
-                    url = targetUrl,
-                    userAgent = userAgent,
-                    contentDisposition = contentDisposition,
-                    mimeType = mimeType,
-                )
-            }
-        }
+        downloadRouter.route(rawUrl, userAgent, contentDisposition, mimeType)
     }
 
     private fun replyPermission(
