@@ -1,8 +1,6 @@
 package app.gvoicewv
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,7 +8,6 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.ValueCallback
 import androidx.activity.ComponentActivity
@@ -19,7 +16,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.LaunchedEffect
@@ -29,7 +25,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -99,7 +94,7 @@ class MainActivity : ComponentActivity() {
             openSettingsIfNotifDenied = false
             refreshNotificationAndBatteryStates()
             if (shouldOpenSettings) {
-                openAppNotificationSettings()
+                SettingsIntents.openNotificationSettings(this)
             }
         }
 
@@ -137,7 +132,7 @@ class MainActivity : ComponentActivity() {
                     UiNotice(
                         message = getString(R.string.mic_permission_required),
                         actionLabel = if (!showRationale) getString(R.string.open_settings_action) else null,
-                        onAction = if (!showRationale) ::openAppDetailsSettings else null,
+                        onAction = if (!showRationale) { { SettingsIntents.openAppDetails(this) } } else null,
                     ),
                 )
             }
@@ -162,7 +157,7 @@ class MainActivity : ComponentActivity() {
         connectivityMonitor = ConnectivityMonitor(applicationContext)
         systemNightState.value = VoiceWebScripts.isNightModeActive(this)
         notificationsAllowedState.value = NotificationHelper.canPostNotifications(this)
-        ignoringBatteryState.value = isIgnoringBatteryOptimizations()
+        ignoringBatteryState.value = SettingsIntents.isIgnoringBatteryOptimizations(this)
         displayOverOtherAppsState.value = Settings.canDrawOverlays(this)
         webEngine = WebEngineHost.attach(
             activity = this,
@@ -344,8 +339,8 @@ class MainActivity : ComponentActivity() {
                     onRequestNotificationPermission = {
                         requestNotificationsPermission(fromUserButton = true)
                     },
-                    onOpenBatterySettings = ::openBatteryOptimizationSettings,
-                    onOpenOverlaySettings = ::openOverlaySettings,
+                    onOpenBatterySettings = { SettingsIntents.openBatteryOptimizationSettings(this) },
+                    onOpenOverlaySettings = { SettingsIntents.openOverlaySettings(this) },
                     onToggleCallSpeaker = { CallSessionCoordinator.toggleSpeaker(applicationContext) },
                     onSelectCallRoute = { route -> CallSessionCoordinator.selectRoute(applicationContext, route) },
                     onEndActiveCall = { CallSessionCoordinator.requestEndCall(applicationContext) },
@@ -517,7 +512,7 @@ class MainActivity : ComponentActivity() {
     private fun refreshNotificationAndBatteryStates() {
         val allowed = NotificationHelper.canPostNotifications(this)
         notificationsAllowedState.value = allowed
-        ignoringBatteryState.value = isIgnoringBatteryOptimizations()
+        ignoringBatteryState.value = SettingsIntents.isIgnoringBatteryOptimizations(this)
         if (::webEngine.isInitialized) {
             webEngine.syncNotificationPermission()
             webEngine.syncMicrophonePermission()
@@ -541,7 +536,7 @@ class MainActivity : ComponentActivity() {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         } else if (!NotificationHelper.canPostNotifications(this)) {
-            openAppNotificationSettings()
+            SettingsIntents.openNotificationSettings(this)
         } else {
             refreshNotificationAndBatteryStates()
         }
@@ -565,50 +560,6 @@ class MainActivity : ComponentActivity() {
         } else {
             audioPermissionsLauncher.launch(toRequest.toTypedArray())
         }
-    }
-
-    private fun openAppNotificationSettings() {
-        val settingsIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-        }
-        val opened = runCatching { startActivity(settingsIntent) }.isSuccess
-        if (!opened) {
-            openAppDetailsSettings()
-        }
-    }
-
-    private fun openBatteryOptimizationSettings() {
-        val batteryIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        val opened = runCatching { startActivity(batteryIntent) }.isSuccess
-        if (!opened) {
-            openAppDetailsSettings()
-        }
-    }
-
-    private fun openAppDetailsSettings() {
-        runCatching {
-            startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = "package:$packageName".toUri()
-                },
-            )
-        }
-    }
-
-    private fun openOverlaySettings() {
-        val intent = Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            "package:$packageName".toUri(),
-        )
-        val opened = runCatching { startActivity(intent) }.isSuccess
-        if (!opened) {
-            openAppDetailsSettings()
-        }
-    }
-
-    private fun isIgnoringBatteryOptimizations(): Boolean {
-        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
-        return powerManager.isIgnoringBatteryOptimizations(packageName)
     }
 
     private fun launchFileChooser(
@@ -689,34 +640,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun shareDownloadedFile(contentUri: Uri, mimeType: String) {
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType.ifBlank { "*/*" }
-            putExtra(Intent.EXTRA_STREAM, contentUri)
-            clipData = ClipData.newRawUri("", contentUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(shareIntent, getString(R.string.share_chooser_title))
-        runCatching { startActivity(chooser) }
+        ShareIntents.shareFile(this, contentUri, mimeType)
     }
 
     private fun copyToClipboard(text: String) {
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        clipboard.setPrimaryClip(ClipData.newPlainText("Google Voice Message", text))
+        ShareIntents.copyToClipboard(this, text)
     }
 
     private fun openExternalUrl(rawUrl: String) {
-        val target = rawUrl.ifBlank { OriginPolicy.VOICE_HOME_URL }
-        val uri = target.toUri()
-        val launchedCustomTab = runCatching {
-            CustomTabsIntent.Builder()
-                .setShowTitle(true)
-                .build()
-                .launchUrl(this, uri)
-        }.isSuccess
-        if (!launchedCustomTab) {
-            runCatching {
-                startActivity(Intent(Intent.ACTION_VIEW, uri))
-            }
-        }
+        ShareIntents.openExternalUrl(this, rawUrl)
     }
 }

@@ -27,18 +27,18 @@ class NotificationHelperTest {
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         val expectedIds = listOf(
-            NotificationHelper.CHANNEL_MESSAGES,
-            NotificationHelper.CHANNEL_VOICEMAIL,
-            NotificationHelper.CHANNEL_CALLS,
-            NotificationHelper.CHANNEL_INCOMING_CALL,
-            NotificationHelper.CHANNEL_KEEP_ALIVE,
-            NotificationHelper.CHANNEL_ACTIVE_CALL,
+            NotificationChannels.CHANNEL_MESSAGES,
+            NotificationChannels.CHANNEL_VOICEMAIL,
+            NotificationChannels.CHANNEL_CALLS,
+            NotificationChannels.CHANNEL_INCOMING_CALL,
+            NotificationChannels.CHANNEL_KEEP_ALIVE,
+            NotificationChannels.CHANNEL_ACTIVE_CALL,
         )
         expectedIds.forEach { channelId ->
             assertNotNull("Expected notification channel $channelId", notificationManager.getNotificationChannel(channelId))
         }
 
-        val incomingChannel = notificationManager.getNotificationChannel(NotificationHelper.CHANNEL_INCOMING_CALL)!!
+        val incomingChannel = notificationManager.getNotificationChannel(NotificationChannels.CHANNEL_INCOMING_CALL)!!
         assertEquals(NotificationManager.IMPORTANCE_HIGH, incomingChannel.importance)
         assertTrue(incomingChannel.shouldVibrate())
         assertArrayEquals(longArrayOf(0L, 1000L, 1000L), incomingChannel.vibrationPattern)
@@ -55,14 +55,14 @@ class NotificationHelperTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
 
         val keepAliveNotification = NotificationHelper.buildKeepAliveNotification(context)
-        assertEquals(NotificationHelper.CHANNEL_KEEP_ALIVE, keepAliveNotification.channelId)
+        assertEquals(NotificationChannels.CHANNEL_KEEP_ALIVE, keepAliveNotification.channelId)
 
         val incomingCallNotification = NotificationHelper.buildIncomingCallNotification(
             context = context,
             callerTitle = "Jane Doe",
             callerSubtitle = "(555) 010-1234",
         )
-        assertEquals(NotificationHelper.CHANNEL_INCOMING_CALL, incomingCallNotification.channelId)
+        assertEquals(NotificationChannels.CHANNEL_INCOMING_CALL, incomingCallNotification.channelId)
         assertEquals(Notification.CATEGORY_CALL, incomingCallNotification.category)
         assertEquals(Notification.VISIBILITY_PUBLIC, incomingCallNotification.visibility)
         assertTrue((incomingCallNotification.flags and Notification.FLAG_INSISTENT) != 0)
@@ -76,7 +76,7 @@ class NotificationHelperTest {
             context,
             CallUiState(isCallActive = true, activeCallerName = "Jane Doe"),
         )
-        assertEquals(NotificationHelper.CHANNEL_ACTIVE_CALL, activeCallNotification.channelId)
+        assertEquals(NotificationChannels.CHANNEL_ACTIVE_CALL, activeCallNotification.channelId)
         assertEquals(Notification.CATEGORY_CALL, activeCallNotification.category)
         assertEquals(
             "android.app.Notification\$CallStyle",

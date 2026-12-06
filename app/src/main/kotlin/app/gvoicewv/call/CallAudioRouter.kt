@@ -9,7 +9,6 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import androidx.annotation.RequiresApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,7 +25,7 @@ class CallAudioRouter(
 ) {
     private val appContext: Context = context.applicationContext
     private val audioManager: AudioManager? = appContext.getSystemService(AudioManager::class.java)
-    private val powerManager: PowerManager? = appContext.getSystemService(PowerManager::class.java)
+    private val proximityWakeLockController = ProximityWakeLockController(appContext)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
 
@@ -35,7 +34,6 @@ class CallAudioRouter(
 
     private var savedAudioMode: Int = AudioManager.MODE_NORMAL
     private var audioFocusRequest: AudioFocusRequest? = null
-    private var proximityWakeLock: PowerManager.WakeLock? = null
     private var deviceCallbackRegistered = false
     private var communicationHelper: CommunicationDeviceHelper? = null
 
@@ -72,7 +70,7 @@ class CallAudioRouter(
                 availableRoutes = available,
             )
             _state.value = snapshot
-            syncProximityWakeLockLocked(snapshot)
+            proximityWakeLockController.sync(snapshot)
         }
         onRouteChangedWhileActive(snapshot)
     }
@@ -94,7 +92,7 @@ class CallAudioRouter(
                 availableRoutes = available,
             )
             _state.value = snapshot
-            syncProximityWakeLockLocked(snapshot)
+            proximityWakeLockController.sync(snapshot)
         }
         onRouteChangedWhileActive(snapshot)
     }
@@ -112,7 +110,7 @@ class CallAudioRouter(
                 availableRoutes = available,
             )
             _state.value = snapshot
-            syncProximityWakeLockLocked(snapshot)
+            proximityWakeLockController.sync(snapshot)
         }
         onRouteChangedWhileActive(snapshot)
     }
@@ -120,7 +118,7 @@ class CallAudioRouter(
     fun stopCall() {
         synchronized(lock) {
             val wasActive = _state.value.isCallActive
-            releaseProximityWakeLockLocked()
+            proximityWakeLockController.release()
 
             val am = audioManager
             if (am != null) {
@@ -174,7 +172,7 @@ class CallAudioRouter(
                 availableRoutes = nextAvailable,
             )
             _state.value = updated
-            syncProximityWakeLockLocked(updated)
+            proximityWakeLockController.sync(updated)
             if (updated != current) {
                 notifyState = updated
             }
@@ -233,7 +231,7 @@ class CallAudioRouter(
                     availableRoutes = available,
                 )
                 _state.value = updated
-                syncProximityWakeLockLocked(updated)
+                proximityWakeLockController.sync(updated)
                 notifyState = updated
             }
         }
@@ -333,32 +331,6 @@ class CallAudioRouter(
         am.isSpeakerphoneOn = false
     }
 
-    private fun syncProximityWakeLockLocked(callState: CallUiState) {
-        if (CallAudioRoutePolicy.shouldEnableProximityScreenOff(callState.isCallActive, callState.activeRoute)) {
-            val pm = powerManager ?: return
-            if (!pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) return
-            val wakeLock = proximityWakeLock ?: pm.newWakeLock(
-                PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK,
-                PROXIMITY_WAKELOCK_TAG,
-            ).apply {
-                setReferenceCounted(false)
-                proximityWakeLock = this
-            }
-            if (!wakeLock.isHeld) {
-                runCatching { wakeLock.acquire(PROXIMITY_TIMEOUT_MS) }
-            }
-        } else {
-            releaseProximityWakeLockLocked()
-        }
-    }
-
-    private fun releaseProximityWakeLockLocked() {
-        val wakeLock = proximityWakeLock ?: return
-        if (wakeLock.isHeld) {
-            runCatching { wakeLock.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY) }
-        }
-    }
-
     @RequiresApi(Build.VERSION_CODES.S)
     private class CommunicationDeviceHelper(
         private val audioManager: AudioManager,
@@ -380,10 +352,5 @@ class CallAudioRouter(
                 audioManager.removeOnCommunicationDeviceChangedListener(listener)
             }
         }
-    }
-
-    companion object {
-        private const val PROXIMITY_WAKELOCK_TAG = "gvoicewv:CallProximity"
-        private const val PROXIMITY_TIMEOUT_MS = 4L * 60L * 60L * 1000L
     }
 }
