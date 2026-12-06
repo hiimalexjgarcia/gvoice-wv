@@ -2,9 +2,7 @@ package app.gvoicewv.web
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -17,9 +15,7 @@ import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebSettings
 import android.webkit.WebView
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
@@ -105,6 +101,8 @@ class SystemWebViewEngine(
     private var isAppForeground: Boolean = true
     private var isDestroyed = false
 
+    private val externalIntents = ExternalIntentDispatcher(context)
+
     private val downloadRouter by lazy {
         WebViewDownloadRouter(
             isVoiceActive = {
@@ -176,16 +174,16 @@ class SystemWebViewEngine(
 
             webViewClient = GVoiceWebViewClient(
                 updateState = { transform -> _state.update(transform) },
-                openExternalBrowser = ::openInExternalBrowser,
-                dispatchSystemIntent = ::dispatchSystemScheme,
+                openExternalBrowser = externalIntents::openInExternalBrowser,
+                dispatchSystemIntent = externalIntents::dispatchSystemScheme,
                 flushCookies = ::flushCookies,
                 onVoicePageFinished = ::ensureOriginScriptsApplied,
             )
             webChromeClient = GVoiceChromeClient(
                 updateState = { transform -> _state.update(transform) },
                 onNavigateInApp = ::loadUrl,
-                onOpenExternalBrowser = ::openInExternalBrowser,
-                onDispatchSystemIntent = ::dispatchSystemScheme,
+                onOpenExternalBrowser = externalIntents::openInExternalBrowser,
+                onDispatchSystemIntent = externalIntents::dispatchSystemScheme,
                 computeCanGoBack = GVoiceWebViewClient.Companion::computeCanGoBack,
                 onShowFileChooser = onShowFileChooser,
                 onAudioPermissionRequest = ::handleWebAudioPermissionRequest,
@@ -775,53 +773,6 @@ class SystemWebViewEngine(
         if (handler != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             handler.remove()
         }
-    }
-
-    private fun openInExternalBrowser(url: String) {
-        val uri = url.toUri()
-        val isActivityContext = hasActivityContext()
-        val launchedCustomTab = runCatching {
-            val customTabsIntent = CustomTabsIntent.Builder()
-                .setShowTitle(true)
-                .build()
-            if (!isActivityContext) {
-                customTabsIntent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            customTabsIntent.launchUrl(context, uri)
-        }.isSuccess
-        if (!launchedCustomTab) {
-            runCatching {
-                val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-                    if (!isActivityContext) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(viewIntent)
-            }
-        }
-    }
-
-    private fun dispatchSystemScheme(url: String) {
-        val uri = url.toUri()
-        val action = if (uri.scheme.equals("tel", ignoreCase = true)) {
-            Intent.ACTION_DIAL
-        } else {
-            Intent.ACTION_VIEW
-        }
-        val isActivityContext = hasActivityContext()
-        runCatching {
-            val schemeIntent = Intent(action, uri).apply {
-                if (!isActivityContext) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(schemeIntent)
-        }
-    }
-
-    private fun hasActivityContext(): Boolean {
-        var current: Context? = context
-        while (current is ContextWrapper) {
-            if (current is Activity) return true
-            current = current.baseContext
-        }
-        return current is Activity
     }
 
     private fun loadAsset(assetPath: String): String =
