@@ -2,14 +2,10 @@ package app.gvoicewv.notification
 
 import android.Manifest
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -44,78 +40,12 @@ object NotificationHelper {
     const val INCOMING_CALL_NOTIFICATION_ID = 1003
     const val WEB_NOTIFICATION_ID = 2001
 
-    const val CHANNEL_MESSAGES = "gv_messages"
-    const val CHANNEL_VOICEMAIL = "gv_voicemail"
-    const val CHANNEL_CALLS = "gv_calls"
-    const val CHANNEL_INCOMING_CALL = "gv_incoming_call"
-    const val CHANNEL_KEEP_ALIVE = "gv_keep_alive"
-    const val CHANNEL_ACTIVE_CALL = "gv_active_call"
-
     private const val BRAND_COLOR = 0xFF7C3AED.toInt()
     private const val NOTIFICATION_GROUP_PREFIX = "gv:acct:"
 
+    /** Registers the notification channels defined in [NotificationChannels]. */
     fun ensureChannels(context: Context) {
-        val manager = NotificationManagerCompat.from(context)
-        val channels = listOf(
-            NotificationChannel(
-                CHANNEL_MESSAGES,
-                context.getString(R.string.notif_channel_messages),
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = context.getString(R.string.notif_channel_messages_desc)
-            },
-            NotificationChannel(
-                CHANNEL_VOICEMAIL,
-                context.getString(R.string.notif_channel_voicemail),
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-                description = context.getString(R.string.notif_channel_voicemail_desc)
-            },
-            NotificationChannel(
-                CHANNEL_CALLS,
-                context.getString(R.string.notif_channel_calls),
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = context.getString(R.string.notif_channel_calls_desc)
-            },
-            NotificationChannel(
-                CHANNEL_INCOMING_CALL,
-                context.getString(R.string.notif_channel_incoming_call),
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = context.getString(R.string.notif_channel_incoming_call_desc)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 1000L, 1000L)
-                val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                if (ringtoneUri != null) {
-                    setSound(
-                        ringtoneUri,
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build(),
-                    )
-                }
-            },
-            NotificationChannel(
-                CHANNEL_KEEP_ALIVE,
-                context.getString(R.string.notif_channel_keep_alive),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = context.getString(R.string.notif_channel_keep_alive_desc)
-                setShowBadge(false)
-            },
-            NotificationChannel(
-                CHANNEL_ACTIVE_CALL,
-                context.getString(R.string.notif_channel_active_call),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = context.getString(R.string.notif_channel_active_call_desc)
-                setShowBadge(false)
-            },
-        )
-        manager.createNotificationChannels(channels)
+        NotificationChannels.ensureChannels(context)
     }
 
     fun canPostNotifications(context: Context): Boolean {
@@ -185,9 +115,9 @@ object NotificationHelper {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
 
         val channelId = when (action.category) {
-            NotificationCategory.MESSAGES -> CHANNEL_MESSAGES
-            NotificationCategory.VOICEMAIL -> CHANNEL_VOICEMAIL
-            NotificationCategory.CALLS -> CHANNEL_CALLS
+            NotificationCategory.MESSAGES -> NotificationChannels.CHANNEL_MESSAGES
+            NotificationCategory.VOICEMAIL -> NotificationChannels.CHANNEL_VOICEMAIL
+            NotificationCategory.CALLS -> NotificationChannels.CHANNEL_CALLS
         }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -349,7 +279,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALL)
+        val builder = NotificationCompat.Builder(context, NotificationChannels.CHANNEL_INCOMING_CALL)
             .setSmallIcon(R.drawable.ic_stat_gv_notification)
             .setColor(BRAND_COLOR)
             .setContentTitle(cleanTitle)
@@ -409,7 +339,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        return NotificationCompat.Builder(context, CHANNEL_KEEP_ALIVE)
+        return NotificationCompat.Builder(context, NotificationChannels.CHANNEL_KEEP_ALIVE)
             .setSmallIcon(R.drawable.ic_stat_gv_notification)
             .setColor(BRAND_COLOR)
             .setContentTitle(context.getString(R.string.keep_alive_notif_title))
@@ -477,7 +407,7 @@ object NotificationHelper {
             .setImportant(true)
             .build()
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_ACTIVE_CALL)
+        val builder = NotificationCompat.Builder(context, NotificationChannels.CHANNEL_ACTIVE_CALL)
             .setSmallIcon(R.drawable.ic_stat_gv_notification)
             .setColor(BRAND_COLOR)
             .setContentTitle(callerLabel)
