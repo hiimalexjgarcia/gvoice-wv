@@ -1,8 +1,6 @@
 package app.gvoicewv
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,7 +16,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.LaunchedEffect
@@ -28,7 +25,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -644,34 +640,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun shareDownloadedFile(contentUri: Uri, mimeType: String) {
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType.ifBlank { "*/*" }
-            putExtra(Intent.EXTRA_STREAM, contentUri)
-            clipData = ClipData.newRawUri("", contentUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(shareIntent, getString(R.string.share_chooser_title))
-        runCatching { startActivity(chooser) }
+        ShareIntents.shareFile(this, contentUri, mimeType)
     }
 
     private fun copyToClipboard(text: String) {
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        clipboard.setPrimaryClip(ClipData.newPlainText("Google Voice Message", text))
+        ShareIntents.copyToClipboard(this, text)
     }
 
     private fun openExternalUrl(rawUrl: String) {
-        val target = rawUrl.ifBlank { OriginPolicy.VOICE_HOME_URL }
-        val uri = target.toUri()
-        val launchedCustomTab = runCatching {
-            CustomTabsIntent.Builder()
-                .setShowTitle(true)
-                .build()
-                .launchUrl(this, uri)
-        }.isSuccess
-        if (!launchedCustomTab) {
-            runCatching {
-                startActivity(Intent(Intent.ACTION_VIEW, uri))
-            }
-        }
+        ShareIntents.openExternalUrl(this, rawUrl)
     }
 }
